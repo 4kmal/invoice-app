@@ -10,6 +10,7 @@ import type { BusinessProfile } from '../lib/types'
 import { useAuth } from '../context/AuthProvider'
 import { useLoadedProfile, useProfile } from '../context/ProfileProvider'
 import { useToast } from '../context/ToastProvider'
+import { NotificationsSection } from '../components/NotificationsSection'
 import { Button, Card, cx, Field, inputClass, PageHeader, PasswordInput, RichTextarea } from '../components/ui'
 
 type Editable = Omit<BusinessProfile, 'user_id'>
@@ -243,6 +244,10 @@ export default function Settings() {
         <div className="flex justify-end">
           <Button loading={saving} onClick={save}>Save settings</Button>
         </div>
+
+        <Section title="Notifications" description="Telegram alerts for you and automatic payment reminders for clients. Changes save instantly.">
+          <NotificationsSection userId={profile.user_id} />
+        </Section>
 
         <Section title="Account" description={`Signed in as ${user?.email ?? ''}`}>
           <PasswordChange />

@@ -1,0 +1,10 @@
+# Supabase CLI settings used when deploying the Edge Functions in supabase/functions.
+# (`npx supabase functions deploy --project-ref pojgvkyzeyqpmsbimgcv`)
+project_id = "pojgvkyzeyqpmsbimgcv"
+
+[functions.notify-dispatch]
+verify_jwt = true
+
+# Telegram calls this directly and can't send a Supabase JWT; it checks its own secret header.
+[functions.telegram-webhook]
+verify_jwt = false

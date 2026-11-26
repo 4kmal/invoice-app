@@ -10,8 +10,11 @@ import type {
   InvoiceSummary,
   InvoiceWithItems,
   LineItem,
+  NotificationPrefs,
+  NotificationSettings,
   RecurringInput,
   RecurringTemplate,
+  SharedInvoice,
 } from './types'
 
 type DbError = { message: string; code?: string; details?: string | null } | null
@@ -220,6 +223,92 @@ export async function runRecurringNow(id: string): Promise<string> {
   const { data, error } = await supabase.rpc('run_recurring_now', { p_template_id: id })
   check(error)
   return data as string
+}
+
+// ---------------------------------------------------------------------------
+// Share links
+// ---------------------------------------------------------------------------
+
+export const shareUrl = (token: string) => `${window.location.origin}/i/${token}`
+
+/** Public: works signed in or out. Null when the link is invalid, reset, or the invoice is a draft. */
+export async function getSharedInvoice(token: string): Promise<SharedInvoice | null> {
+  const { data, error } = await supabase.rpc('get_shared_invoice', { p_token: token })
+  check(error)
+  return (data as SharedInvoice | null) ?? null
+}
+
+/** Makes the old link stop working. */
+export async function resetShareLink(invoiceId: string): Promise<string> {
+  const token = crypto.randomUUID()
+  const { error } = await supabase.from('invoices').update({ share_token: token }).eq('id', invoiceId)
+  check(error)
+  return token
+}
+
+// ---------------------------------------------------------------------------
+// Notifications
+// ---------------------------------------------------------------------------
+
+const FUNCTIONS_URL = `${import.meta.env.VITE_SUPABASE_URL ?? ''}/functions/v1`
+const PUBLIC_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? ''
+
+export async function getNotificationSettings(): Promise<NotificationSettings | null> {
+  const { data, error } = await supabase
+    .from('notification_settings')
+    .select('user_id, telegram_chat_id, notify_created, notify_overdue, notify_paid, client_reminders, remind_days_before, remind_days_after')
+    .maybeSingle()
+  check(error)
+  return (data as NotificationSettings) ?? null
+}
+
+/** Insert-or-update the user's toggles (chat id is never written from the browser). */
+export async function saveNotificationPrefs(userId: string, exists: boolean, prefs: NotificationPrefs): Promise<void> {
+  const { error } = exists
+    ? await supabase.from('notification_settings').update(prefs).eq('user_id', userId)
+    : await supabase.from('notification_settings').insert({ user_id: userId, ...prefs })
+  check(error)
+}
+
+export async function createTelegramLink(): Promise<string> {
+  const { data, error } = await supabase.rpc('create_telegram_link')
+  check(error)
+  return data as string
+}
+
+export async function disconnectTelegram(): Promise<void> {
+  const { error } = await supabase.rpc('disconnect_telegram')
+  check(error)
+}
+
+/** Queues a test message and asks the dispatcher to send it right away. */
+export async function sendTestNotification(): Promise<boolean> {
+  const { data, error } = await supabase.rpc('send_test_notification')
+  check(error)
+  if (data) await flushNotifications()
+  return !!data
+}
+
+/** Runs the dispatcher now instead of waiting for the 5-minute schedule (best effort). */
+export async function flushNotifications(): Promise<void> {
+  await fetch(`${FUNCTIONS_URL}/notify-dispatch`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${PUBLIC_KEY}`, apikey: PUBLIC_KEY, 'Content-Type': 'application/json' },
+    body: '{}',
+  }).catch(() => undefined)
+}
+
+/** Which delivery channels the server has keys for, and the Telegram bot's username. */
+export async function notificationChannels(): Promise<{ telegram: boolean; email: boolean; botUsername: string | null }> {
+  const [dispatch, bot] = await Promise.all([
+    fetch(`${FUNCTIONS_URL}/notify-dispatch`, { headers: { Authorization: `Bearer ${PUBLIC_KEY}`, apikey: PUBLIC_KEY } })
+      .then((r) => (r.ok ? r.json() : { telegram: false, email: false }))
+      .catch(() => ({ telegram: false, email: false })),
+    fetch(`${FUNCTIONS_URL}/telegram-webhook`)
+      .then((r) => (r.ok ? r.json() : { configured: false }))
+      .catch(() => ({ configured: false })),
+  ])
+  return { telegram: !!dispatch.telegram && !!bot.configured, email: !!dispatch.email, botUsername: bot.username ?? null }
 }
 
 /** Copy an invoice as a new draft dated today, keeping the same payment window. */

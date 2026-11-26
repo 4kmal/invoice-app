@@ -13,6 +13,7 @@ import InvoiceView from './pages/InvoiceView'
 import Clients from './pages/Clients'
 import Settings from './pages/Settings'
 import Recurring from './pages/Recurring'
+import SharedInvoice from './pages/SharedInvoice'
 import { PageLoader } from './components/ui'
 
 // Charts (Recharts) load only when Insights is opened.
@@ -48,6 +49,8 @@ export default function App() {
             <Routes>
               <Route path="/login" element={<AuthPage />} />
               <Route path="/reset-password" element={<ResetPassword />} />
+              {/* Public, no sign-in: a client opens the invoice you shared */}
+              <Route path="/i/:token" element={<SharedInvoice />} />
               <Route element={<AppLayout />}>
                 <Route index element={<Dashboard />} />
                 <Route path="invoices" element={<Invoices />} />

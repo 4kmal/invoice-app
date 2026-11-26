@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import {
-  ArrowLeft, CheckCircle2, Copy, Download, Mail, Pencil, Printer, Repeat, RotateCcw, Send, Trash2,
+  ArrowLeft, CheckCircle2, Copy, Download, Link2, Mail, Pencil, Printer, Repeat, RotateCcw, Send, Trash2,
 } from 'lucide-react'
-import { deleteInvoice, docDataFromInvoice, duplicateInvoice, getInvoice, updateInvoice } from '../lib/api'
-import { displayStatus, dueLabel, formatMoney, todayISO } from '../lib/format'
+import { deleteInvoice, docDataFromInvoice, duplicateInvoice, getInvoice, resetShareLink, shareUrl, updateInvoice } from '../lib/api'
+import { displayStatus, dueLabel, formatDate, formatMoney, todayISO } from '../lib/format'
 import { downloadPdf, docFileName } from '../lib/pdf'
 import { errorMessage } from '../lib/supabase'
 import { useAsync } from '../lib/useAsync'
@@ -31,6 +31,7 @@ export default function InvoiceView({ id }: { id: string }) {
   const [payOpen, setPayOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [recurringDraft, setRecurringDraft] = useState<RecurringInput | null>(null)
+  const [shareOpen, setShareOpen] = useState(false)
 
   // Paid invoices open as receipts.
   useEffect(() => {
@@ -74,15 +75,16 @@ export default function InvoiceView({ id }: { id: string }) {
       toast.success(message)
     })
 
+  const link = shareUrl(inv.share_token)
   const mailto = (() => {
-    if (!inv.client_email) return null
+    if (!inv.client_email || inv.status === 'draft') return null
     const kind = effectiveMode === 'receipt' ? 'Receipt' : 'Invoice'
     const from = profile.business_name ? ` from ${profile.business_name}` : ''
     const amount = formatMoney(inv.total, inv.currency)
     const body =
       effectiveMode === 'receipt'
-        ? `Hi ${inv.client_name ?? ''},\n\nThank you for your payment of ${amount}. Please find the receipt for invoice ${inv.number} attached.\n\nBest regards,\n${profile.business_name ?? ''}`
-        : `Hi ${inv.client_name ?? ''},\n\nPlease find invoice ${inv.number} for ${amount} attached${inv.due_date ? `, due ${inv.due_date}` : ''}.\n\nBest regards,\n${profile.business_name ?? ''}`
+        ? `Hi ${inv.client_name ?? ''},\n\nThank you for your payment of ${amount}. You can view and download the receipt for invoice ${inv.number} here:\n${link}\n\nBest regards,\n${profile.business_name ?? ''}`
+        : `Hi ${inv.client_name ?? ''},\n\nPlease find invoice ${inv.number} for ${amount}${inv.due_date ? `, due ${formatDate(inv.due_date)}` : ''}. You can view and download it here:\n${link}\n\nBest regards,\n${profile.business_name ?? ''}`
     return `mailto:${encodeURIComponent(inv.client_email)}?subject=${encodeURIComponent(`${kind} ${inv.number}${from}`)}&body=${encodeURIComponent(body)}`
   })()
 
@@ -133,6 +135,14 @@ export default function InvoiceView({ id }: { id: string }) {
                 <Mail className="size-4" /> Email
               </a>
             )}
+            <Button
+              variant="secondary"
+              disabled={inv.status === 'draft'}
+              title={inv.status === 'draft' ? 'Mark as sent first to share a link' : 'Get a link your client can open'}
+              onClick={() => setShareOpen(true)}
+            >
+              <Link2 className="size-4" /> Share
+            </Button>
             <Link to={`/invoices/${inv.id}/edit`} className={buttonClass('secondary')}>
               <Pencil className="size-4" /> Edit
             </Link>
@@ -204,6 +214,47 @@ export default function InvoiceView({ id }: { id: string }) {
         }
         saving={busy === 'status'}
       />
+
+      <Modal open={shareOpen} onClose={() => setShareOpen(false)} title="Share with your client">
+        <p className="text-sm text-zinc-600">
+          Anyone with this link can view and download {inv.number} as a PDF, no sign-in needed. Once it's paid, the link shows the receipt.
+        </p>
+        <div className="mt-4 flex gap-2">
+          <input readOnly value={link} onFocus={(e) => e.target.select()} className={inputClass} aria-label="Share link" />
+          <Button
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(link)
+                toast.success('Link copied.')
+              } catch {
+                toast.error('Copy failed. Select the link and copy it manually.')
+              }
+            }}
+          >
+            <Copy className="size-4" /> Copy
+          </Button>
+        </div>
+        <div className="mt-5 flex items-center justify-between gap-3 border-t border-zinc-100 pt-4">
+          <a href={link} target="_blank" rel="noreferrer" className="text-sm font-medium text-indigo-600 hover:text-indigo-500">
+            Preview what your client sees
+          </a>
+          <Button
+            variant="ghost"
+            size="sm"
+            loading={busy === 'reset'}
+            title="The current link stops working"
+            onClick={() =>
+              run('reset', async () => {
+                const token = await resetShareLink(inv.id)
+                setData({ ...inv, share_token: token })
+                toast.success('New link created. The old one no longer works.')
+              })
+            }
+          >
+            <RotateCcw className="size-3.5" /> Reset link
+          </Button>
+        </div>
+      </Modal>
 
       <RecurringEditor
         open={!!recurringDraft}

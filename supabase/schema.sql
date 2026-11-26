@@ -152,6 +152,48 @@ alter table public.invoices
 create unique index if not exists invoices_recurring_period_uq
   on public.invoices (recurring_id, recurring_period) where recurring_id is not null;
 
+-- Public share link (/i/<share_token>): unguessable, can be reset by the owner.
+alter table public.invoices add column if not exists share_token uuid not null default gen_random_uuid();
+create unique index if not exists invoices_share_token_uq on public.invoices (share_token);
+
+-- ---------------------------------------------------------------------------
+-- Notifications: per-user settings + an outbox the notify-dispatch Edge Function drains
+-- ---------------------------------------------------------------------------
+
+create table if not exists public.notification_settings (
+  user_id               uuid primary key default auth.uid() references auth.users (id) on delete cascade,
+  -- Set only by the telegram-webhook function after /start <code>; users can't write it.
+  telegram_chat_id      bigint,
+  telegram_link_code    text unique,
+  telegram_link_expires timestamptz,
+  notify_created        boolean not null default true,   -- invoice created by a recurring schedule
+  notify_overdue        boolean not null default true,   -- an unpaid invoice passed its due date
+  notify_paid           boolean not null default false,  -- an invoice was marked paid
+  client_reminders      boolean not null default false,  -- email the client before/after the due date
+  remind_days_before    integer not null default 3 check (remind_days_before between 0 and 30),
+  remind_days_after     integer not null default 3 check (remind_days_after between 1 and 60),
+  created_at            timestamptz not null default now(),
+  updated_at            timestamptz not null default now()
+);
+
+create table if not exists public.notification_outbox (
+  id          bigint generated always as identity primary key,
+  user_id     uuid not null references auth.users (id) on delete cascade,
+  invoice_id  uuid references public.invoices (id) on delete cascade,
+  kind        text not null check (kind in ('invoice_created', 'invoice_overdue', 'invoice_paid',
+                                            'client_reminder_before', 'client_reminder_after', 'test')),
+  channel     text not null check (channel in ('telegram', 'email')),
+  dedupe_key  text not null unique,
+  status      text not null default 'pending' check (status in ('pending', 'sending', 'sent', 'failed', 'skipped')),
+  attempts    integer not null default 0,
+  last_error  text,
+  claimed_at  timestamptz,
+  created_at  timestamptz not null default now(),
+  sent_at     timestamptz
+);
+create index if not exists notification_outbox_pending_idx on public.notification_outbox (status, id)
+  where status in ('pending', 'sending');
+
 -- ---------------------------------------------------------------------------
 -- updated_at trigger
 -- ---------------------------------------------------------------------------
@@ -465,6 +507,169 @@ revoke all on function public.run_recurring_now(uuid) from public, anon;
 grant execute on function public.run_recurring_now(uuid) to authenticated;
 
 -- ---------------------------------------------------------------------------
+-- Share links (public, read-only)
+-- ---------------------------------------------------------------------------
+
+-- One invoice (never a draft) by its share token, with just what's printed on it.
+create or replace function public.get_shared_invoice(p_token uuid)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object(
+    'invoice', jsonb_build_object(
+      'number', i.number, 'status', i.status, 'issue_date', i.issue_date, 'due_date', i.due_date,
+      'currency', i.currency, 'client_name', i.client_name, 'client_company', i.client_company,
+      'client_email', i.client_email, 'client_phone', i.client_phone, 'client_address', i.client_address,
+      'tax_label', i.tax_label, 'tax_rate', i.tax_rate, 'discount_type', i.discount_type,
+      'discount_value', i.discount_value, 'notes', i.notes, 'terms', i.terms, 'paid_at', i.paid_at,
+      'payment_method', i.payment_method, 'payment_reference', i.payment_reference),
+    'items', coalesce((
+      select jsonb_agg(jsonb_build_object('description', it.description, 'quantity', it.quantity, 'unit_price', it.unit_price)
+                       order by it.position)
+        from public.invoice_items it where it.invoice_id = i.id), '[]'::jsonb),
+    'profile', jsonb_build_object(
+      'business_name', p.business_name, 'email', p.email, 'phone', p.phone, 'website', p.website,
+      'address', p.address, 'tax_id', p.tax_id, 'logo_data', p.logo_data,
+      'payment_details', p.payment_details, 'payment_logos', p.payment_logos))
+  from public.invoices i
+  left join public.business_profiles p on p.user_id = i.user_id
+  where i.share_token = p_token and i.status <> 'draft'
+$$;
+
+revoke all on function public.get_shared_invoice(uuid) from public;
+grant execute on function public.get_shared_invoice(uuid) to anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- Notifications
+-- ---------------------------------------------------------------------------
+
+-- "Today" in a time zone (falls back to UTC for an unknown zone).
+create or replace function public.local_today(p_tz text)
+returns date language plpgsql stable set search_path = '' as $$
+begin
+  return (now() at time zone coalesce(p_tz, 'UTC'))::date;
+exception when others then
+  return (now() at time zone 'UTC')::date;
+end $$;
+
+-- One-time code for t.me/<bot>?start=<code> (valid 30 minutes).
+create or replace function public.create_telegram_link()
+returns text language plpgsql security definer set search_path = '' as $$
+declare
+  v_code text := replace(gen_random_uuid()::text, '-', '');
+begin
+  if auth.uid() is null then
+    raise exception 'Not signed in';
+  end if;
+  insert into public.notification_settings (user_id, telegram_link_code, telegram_link_expires)
+  values (auth.uid(), v_code, now() + interval '30 minutes')
+  on conflict (user_id) do update
+    set telegram_link_code = excluded.telegram_link_code, telegram_link_expires = excluded.telegram_link_expires;
+  return v_code;
+end $$;
+
+create or replace function public.disconnect_telegram()
+returns void language sql security definer set search_path = '' as $$
+  update public.notification_settings
+     set telegram_chat_id = null, telegram_link_code = null, telegram_link_expires = null
+   where user_id = auth.uid()
+$$;
+
+-- Queues a Telegram test message; false when Telegram isn't connected.
+create or replace function public.send_test_notification()
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  if not exists (select 1 from public.notification_settings
+                  where user_id = auth.uid() and telegram_chat_id is not null) then
+    return false;
+  end if;
+  insert into public.notification_outbox (user_id, kind, channel, dedupe_key)
+  values (auth.uid(), 'test', 'telegram', 'test:' || auth.uid() || ':' || floor(extract(epoch from now()))::bigint)
+  on conflict (dedupe_key) do nothing;
+  return true;
+end $$;
+
+-- Queues Telegram alerts when a recurring invoice is created or an invoice is marked paid.
+create or replace function public.notify_invoice_events()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  s public.notification_settings;
+begin
+  select * into s from public.notification_settings where user_id = new.user_id;
+  if not found or s.telegram_chat_id is null then
+    return new;
+  end if;
+  if old.recurring_id is null and new.recurring_id is not null and s.notify_created then
+    insert into public.notification_outbox (user_id, invoice_id, kind, channel, dedupe_key)
+    values (new.user_id, new.id, 'invoice_created', 'telegram', 'created:' || new.id)
+    on conflict (dedupe_key) do nothing;
+  end if;
+  if old.status <> 'paid' and new.status = 'paid' and s.notify_paid then
+    insert into public.notification_outbox (user_id, invoice_id, kind, channel, dedupe_key)
+    values (new.user_id, new.id, 'invoice_paid', 'telegram', 'paid:' || new.id || ':' || coalesce(new.paid_at::text, ''))
+    on conflict (dedupe_key) do nothing;
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists invoices_notify on public.invoices;
+create trigger invoices_notify after update on public.invoices
+  for each row execute function public.notify_invoice_events();
+
+-- Hourly: queue overdue alerts (Telegram) and client reminders (email). Each fires once per
+-- invoice + due date thanks to dedupe_key; overdue alerts only look back 30 days.
+create or replace function public.enqueue_due_notifications()
+returns integer language plpgsql security definer set search_path = '' as $$
+declare
+  v_total integer := 0;
+  v_n     integer;
+begin
+  insert into public.notification_outbox (user_id, invoice_id, kind, channel, dedupe_key)
+  select i.user_id, i.id, 'invoice_overdue', 'telegram', 'overdue:' || i.id || ':' || i.due_date
+    from public.invoices i
+    join public.notification_settings s on s.user_id = i.user_id
+    left join public.business_profiles p on p.user_id = i.user_id
+   where i.status = 'unpaid' and i.due_date is not null
+     and s.telegram_chat_id is not null and s.notify_overdue
+     and i.due_date < public.local_today(p.timezone)
+     and i.due_date >= public.local_today(p.timezone) - 30
+  on conflict (dedupe_key) do nothing;
+  get diagnostics v_n = row_count;
+  v_total := v_total + v_n;
+
+  insert into public.notification_outbox (user_id, invoice_id, kind, channel, dedupe_key)
+  select i.user_id, i.id, 'client_reminder_before', 'email', 'remind_before:' || i.id || ':' || i.due_date
+    from public.invoices i
+    join public.notification_settings s on s.user_id = i.user_id
+    left join public.business_profiles p on p.user_id = i.user_id
+   where i.status = 'unpaid' and i.due_date is not null and coalesce(i.client_email, '') <> ''
+     and s.client_reminders
+     and i.due_date - s.remind_days_before = public.local_today(p.timezone)
+  on conflict (dedupe_key) do nothing;
+  get diagnostics v_n = row_count;
+  v_total := v_total + v_n;
+
+  insert into public.notification_outbox (user_id, invoice_id, kind, channel, dedupe_key)
+  select i.user_id, i.id, 'client_reminder_after', 'email', 'remind_after:' || i.id || ':' || i.due_date
+    from public.invoices i
+    join public.notification_settings s on s.user_id = i.user_id
+    left join public.business_profiles p on p.user_id = i.user_id
+   where i.status = 'unpaid' and i.due_date is not null and coalesce(i.client_email, '') <> ''
+     and s.client_reminders
+     and i.due_date + s.remind_days_after = public.local_today(p.timezone)
+  on conflict (dedupe_key) do nothing;
+  get diagnostics v_n = row_count;
+  return v_total + v_n;
+end $$;
+
+revoke all on function public.create_telegram_link() from public, anon;
+revoke all on function public.disconnect_telegram() from public, anon;
+revoke all on function public.send_test_notification() from public, anon;
+grant execute on function public.create_telegram_link() to authenticated;
+grant execute on function public.disconnect_telegram() to authenticated;
+grant execute on function public.send_test_notification() to authenticated;
+revoke all on function public.enqueue_due_notifications() from public, anon, authenticated;
+revoke all on function public.notify_invoice_events() from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------------
 -- Row Level Security
 -- ---------------------------------------------------------------------------
 
@@ -478,6 +683,27 @@ revoke all on public.business_profiles, public.clients, public.invoices, public.
 grant select, insert, update, delete
   on public.business_profiles, public.clients, public.invoices, public.invoice_items, public.recurring_invoices
   to authenticated;
+
+-- Notification settings: users read/write their toggles; telegram_chat_id / link code are
+-- only written by security-definer functions and the telegram-webhook Edge Function.
+alter table public.notification_settings enable row level security;
+alter table public.notification_outbox enable row level security;
+revoke all on public.notification_settings, public.notification_outbox from anon, authenticated;
+grant select on public.notification_settings to authenticated;
+grant insert (user_id, notify_created, notify_overdue, notify_paid, client_reminders, remind_days_before, remind_days_after)
+  on public.notification_settings to authenticated;
+grant update (notify_created, notify_overdue, notify_paid, client_reminders, remind_days_before, remind_days_after)
+  on public.notification_settings to authenticated;
+
+drop policy if exists "own notification settings" on public.notification_settings;
+create policy "own notification settings" on public.notification_settings
+  for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
+
+drop trigger if exists notification_settings_touch on public.notification_settings;
+create trigger notification_settings_touch before update on public.notification_settings
+  for each row execute function public.touch_updated_at();
 
 drop policy if exists "own recurring" on public.recurring_invoices;
 create policy "own recurring" on public.recurring_invoices
@@ -540,3 +766,26 @@ create extension if not exists pg_cron with schema pg_catalog;
 
 -- Recurring invoices: every hour at :05 (each template uses its owner's time zone).
 select cron.schedule('invoice-app-recurring', '5 * * * *', 'select public.run_recurring_invoices()');
+
+-- Overdue alerts + client reminders: queued every hour at :10.
+select cron.schedule('invoice-app-due-alerts', '10 * * * *', 'select public.enqueue_due_notifications()');
+
+-- Delivery: every 5 minutes, call the notify-dispatch Edge Function — only when something is queued.
+-- Uses the project's public (anon) key; the function is idempotent and only sends queued messages.
+create extension if not exists pg_net with schema extensions;
+select cron.schedule(
+  'invoice-app-notify',
+  '*/5 * * * *',
+  $cron$
+  select net.http_post(
+    url := 'https://pojgvkyzeyqpmsbimgcv.supabase.co/functions/v1/notify-dispatch',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'Authorization', 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBvamd2a3l6ZXlxcG1zYmltZ2N2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Mzk2MzUyOTEsImV4cCI6MjA1NTIxMTI5MX0.BRCIb8HXcG4GXcrfpiSrgyR6WF9yzD8ONJjw7xuVdjY'
+    ),
+    body := '{}'::jsonb,
+    timeout_milliseconds := 20000
+  )
+  where exists (select 1 from public.notification_outbox where status in ('pending', 'sending'))
+  $cron$
+);

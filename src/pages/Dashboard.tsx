@@ -1,8 +1,13 @@
 import { Link } from 'react-router'
-import { AlertTriangle, ArrowRight, Building2, CircleDollarSign, Clock, FilePlus2, FileText, TrendingUp } from 'lucide-react'
+import {
+  AlertTriangle, ArrowRight, Building2, CircleCheck, CircleDollarSign, Clock, FilePlus2, FileText, PiggyBank, Target, TrendingUp,
+} from 'lucide-react'
 import type { ReactNode } from 'react'
 import { listInvoices } from '../lib/api'
-import { displayStatus, formatMoney, sumByCurrency, todayISO } from '../lib/format'
+import { goalProgress, taxReserve } from '../lib/analytics'
+import { displayStatus, formatMoney, formatMoneyWhole, parseISODate, sumByCurrency, todayISO } from '../lib/format'
+import { VIZ } from '../lib/viz'
+import type { BusinessProfile, InvoiceSummary } from '../lib/types'
 import { useAsync } from '../lib/useAsync'
 import { useLoadedProfile } from '../context/ProfileProvider'
 import { InvoiceRows } from '../components/InvoiceRows'
@@ -94,6 +99,8 @@ export default function Dashboard() {
         />
       </div>
 
+      <PlanningCards invoices={all} today={today} profile={profile} />
+
       <div className="mt-6 grid gap-6 xl:grid-cols-5">
         <Card className="overflow-hidden xl:col-span-3">
           <div className="flex items-center justify-between border-b border-zinc-100 px-5 py-4">
@@ -132,6 +139,99 @@ export default function Dashboard() {
         </Card>
       </div>
     </>
+  )
+}
+
+/** Monthly goal progress + tax set-aside. Each appears only once configured in Settings. */
+export function PlanningCards({
+  invoices,
+  today,
+  profile,
+}: {
+  invoices: InvoiceSummary[]
+  today: string
+  profile: Pick<BusinessProfile, 'default_currency' | 'monthly_goal' | 'tax_reserve_pct'>
+}) {
+  const currency = profile.default_currency
+  const goal = profile.monthly_goal ? Number(profile.monthly_goal) : 0
+  const pct = Number(profile.tax_reserve_pct) || 0
+  const money = (n: number) => formatMoneyWhole(n, currency)
+  const monthName = parseISODate(today).toLocaleDateString('en-GB', { month: 'long' })
+
+  if (!goal && !pct) {
+    return (
+      <Link
+        to="/settings"
+        className="mt-6 flex items-center gap-3 rounded-xl border border-dashed border-zinc-300 px-5 py-4 text-sm text-zinc-600 hover:border-indigo-300 hover:bg-indigo-50/40"
+      >
+        <Target className="size-5 shrink-0 text-indigo-500" />
+        <span>
+          <span className="font-medium text-zinc-900">Set a monthly income goal and tax set-aside</span> to track progress here.
+        </span>
+        <ArrowRight className="ml-auto size-4 shrink-0" />
+      </Link>
+    )
+  }
+
+  const g = goal ? goalProgress(invoices, today, goal, currency) : null
+  const t = pct ? taxReserve(invoices, today, pct, currency) : null
+  const reached = !!g && g.progress >= 1
+
+  return (
+    <div className={`mt-6 grid gap-3 sm:gap-4 ${g && t ? 'lg:grid-cols-3' : ''}`}>
+      {g && (
+        <Card className={`p-5 ${t ? 'lg:col-span-2' : ''}`}>
+          <div className="flex items-center justify-between gap-3">
+            <p className="flex items-center gap-2 text-sm font-medium text-zinc-500">
+              <Target className="size-4 text-indigo-500" /> {monthName} goal
+            </p>
+            <Link to="/insights" className="text-xs font-medium text-indigo-600 hover:text-indigo-500">Insights</Link>
+          </div>
+          <p className="mt-2 text-2xl font-semibold tracking-tight text-zinc-900">
+            {money(g.received)} <span className="text-base font-normal text-zinc-500">of {money(g.goal)} received</span>
+          </p>
+          <div
+            className="mt-3 h-2 w-full overflow-hidden rounded-full"
+            style={{ background: VIZ.track }}
+            role="meter"
+            aria-valuemin={0}
+            aria-valuemax={g.goal}
+            aria-valuenow={g.received}
+            aria-label={`${monthName} goal progress`}
+          >
+            <div
+              className="h-2 rounded-full"
+              style={{ width: `${Math.min(g.progress, 1) * 100}%`, background: reached ? VIZ.status.good : VIZ.series1 }}
+            />
+          </div>
+          <p className="mt-2 flex items-center gap-1.5 text-sm text-zinc-600">
+            {reached ? (
+              <>
+                <CircleCheck className="size-4" style={{ color: VIZ.status.good }} /> Goal reached. Nice work!
+              </>
+            ) : (
+              <>
+                {money(g.remaining)} to go · {money(g.invoiced)} invoiced this month
+                {g.toInvoice > 0 && <span className="text-zinc-500"> (invoice {money(g.toInvoice)} more to make it possible)</span>}
+              </>
+            )}
+          </p>
+        </Card>
+      )}
+      {t && (
+        <Card className="p-5">
+          <p className="flex items-center gap-2 text-sm font-medium text-zinc-500">
+            <PiggyBank className="size-4 text-indigo-500" /> Tax set-aside ({Number(t.pct)}%)
+          </p>
+          <p className="mt-2 text-2xl font-semibold tracking-tight text-zinc-900">
+            {money(t.month)} <span className="text-base font-normal text-zinc-500">this month</span>
+          </p>
+          <p className="mt-2 text-sm text-zinc-600">
+            {money(t.year)} for {today.slice(0, 4)} so far, from {money(t.receivedYear)} received.
+          </p>
+        </Card>
+      )}
+    </div>
   )
 }
 

@@ -1,5 +1,5 @@
 import { NavLink, Link, Outlet, Navigate, useLocation } from 'react-router'
-import { LayoutDashboard, FileText, Users, Settings, Plus, LogOut } from 'lucide-react'
+import { LayoutDashboard, FileText, Users, Settings, Plus, LogOut, ChartColumn } from 'lucide-react'
 import { useAuth } from '../context/AuthProvider'
 import { useProfile } from '../context/ProfileProvider'
 import { buttonClass, cx, ErrorBox, PageLoader } from './ui'
@@ -7,6 +7,7 @@ import { buttonClass, cx, ErrorBox, PageLoader } from './ui'
 const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/invoices', label: 'Invoices', icon: FileText, end: false },
+  { to: '/insights', label: 'Insights', icon: ChartColumn, end: false },
   { to: '/clients', label: 'Clients', icon: Users, end: false },
   { to: '/settings', label: 'Settings', icon: Settings, end: false },
 ]
@@ -93,7 +94,7 @@ export function AppLayout() {
       </main>
 
       {/* Mobile bottom tabs */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-zinc-200 bg-white pb-[env(safe-area-inset-bottom)] lg:hidden print:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-zinc-200 bg-white pb-[env(safe-area-inset-bottom)] lg:hidden print:hidden">
         {NAV.map(({ to, label, icon: Icon, end }) => (
           <NavLink
             key={to}

@@ -54,6 +54,10 @@ export default function Settings() {
         default_tax_rate: Math.min(Math.max(Number(form.default_tax_rate) || 0, 0), 100),
         default_due_days: Math.min(Math.max(Math.round(Number(form.default_due_days) || 0), 0), 365),
         next_invoice_number: Math.max(Math.round(Number(form.next_invoice_number) || 1), 1),
+        monthly_goal: optionalNumber(form.monthly_goal),
+        tax_reserve_pct: Math.min(Math.max(Number(form.tax_reserve_pct) || 0, 0), 100),
+        billable_hours: optionalNumber(form.billable_hours, 744),
+        timezone: form.timezone || 'Asia/Kuala_Lumpur',
       })
       setProfile(updated)
       toast.success('Settings saved.')
@@ -204,6 +208,38 @@ export default function Settings() {
           </div>
         </Section>
 
+        <Section title="Goals & tax" description="Used by the Dashboard and Insights to track progress and plan your rates.">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label={`Monthly income goal (${form.default_currency})`} hint="What you want to receive each month. Leave blank to hide goal tracking.">
+              {(id) => (
+                <input id={id} type="number" min={0} step="100" inputMode="decimal" value={form.monthly_goal ?? ''}
+                  onChange={(e) => set('monthly_goal', e.target.value === '' ? null : (e.target.value as unknown as number))}
+                  className={inputClass} placeholder="e.g. 5000" />
+              )}
+            </Field>
+            <Field label="Tax set-aside %" hint="Share of each payment to keep aside for income tax. 0 hides it.">
+              {(id) => (
+                <input id={id} type="number" min={0} max={100} step="0.5" inputMode="decimal" value={form.tax_reserve_pct}
+                  onChange={(e) => set('tax_reserve_pct', e.target.value as unknown as number)} className={inputClass} />
+              )}
+            </Field>
+            <Field label="Billable hours per month" hint="Hours you can actually bill clients, for the rate helper on Insights.">
+              {(id) => (
+                <input id={id} type="number" min={0} max={744} step="1" inputMode="decimal" value={form.billable_hours ?? ''}
+                  onChange={(e) => set('billable_hours', e.target.value === '' ? null : (e.target.value as unknown as number))}
+                  className={inputClass} placeholder="e.g. 100" />
+              )}
+            </Field>
+            <Field label="Time zone" hint="Decides what “today” is for due dates and scheduled invoices.">
+              {(id) => (
+                <select id={id} value={form.timezone} onChange={(e) => set('timezone', e.target.value)} className={inputClass}>
+                  {timeZones(form.timezone).map((tz) => <option key={tz} value={tz}>{tz.replace(/_/g, ' ')}</option>)}
+                </select>
+              )}
+            </Field>
+          </div>
+        </Section>
+
         <div className="flex justify-end">
           <Button loading={saving} onClick={save}>Save settings</Button>
         </div>
@@ -219,6 +255,24 @@ export default function Settings() {
       </div>
     </>
   )
+}
+
+/** Blank → null; otherwise a non-negative number (optionally capped). */
+function optionalNumber(v: number | string | null, max = Number.MAX_SAFE_INTEGER): number | null {
+  if (v === null || v === '') return null
+  const n = Number(v)
+  return Number.isFinite(n) ? Math.min(Math.max(n, 0), max) : null
+}
+
+/** All IANA time zones the browser knows, keeping the current value even if unknown. */
+function timeZones(current: string): string[] {
+  let zones: string[] = []
+  try {
+    zones = Intl.supportedValuesOf('timeZone')
+  } catch {
+    zones = ['Asia/Kuala_Lumpur', 'Asia/Singapore', 'Asia/Jakarta', 'Asia/Bangkok', 'Europe/London', 'America/New_York', 'UTC']
+  }
+  return zones.includes(current) ? zones : [current, ...zones]
 }
 
 /** Toggle cards for the bank / e-wallet logos shown above the payment instructions. */

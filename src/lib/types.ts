@@ -23,6 +23,14 @@ export interface BusinessProfile {
   default_terms: string | null
   invoice_prefix: string
   next_invoice_number: number
+  /** Planning: monthly income target in the default currency (null = not set). */
+  monthly_goal: number | null
+  /** Planning: % of received income to set aside for tax (0 = off). */
+  tax_reserve_pct: number
+  /** Planning: billable hours per month, for the rate helper (null = not set). */
+  billable_hours: number | null
+  /** IANA time zone, e.g. Asia/Kuala_Lumpur (used for "today" in schedules). */
+  timezone: string
 }
 
 export interface Client {

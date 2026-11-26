@@ -1,8 +1,12 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
-import { FilePlus2, Mail, Pencil, Phone, Search, Trash2, UserPlus, Users } from 'lucide-react'
+import { Clock, Crown, FilePlus2, Mail, Moon, Pencil, Phone, Search, Trash2, UserPlus, Users } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { deleteClient, listClients, listInvoices, saveClient } from '../lib/api'
-import { formatMoney, sumByCurrency } from '../lib/format'
+import { clientHealth } from '../lib/analytics'
+import { formatMoney, formatMoneyWhole, relativeDays, sumByCurrency, todayISO } from '../lib/format'
+import { VIZ } from '../lib/viz'
+import { useLoadedProfile } from '../context/ProfileProvider'
 import { errorMessage } from '../lib/supabase'
 import { useAsync } from '../lib/useAsync'
 import type { Client, ClientInput } from '../lib/types'
@@ -15,6 +19,7 @@ const EMPTY: ClientInput = { name: '', company: '', email: '', phone: '', addres
 
 export default function Clients() {
   const toast = useToast()
+  const profile = useLoadedProfile()
   const { data, setData, error, loading, reload } = useAsync(
     () => Promise.all([listClients(), listInvoices()]).then(([clients, invoices]) => ({ clients, invoices })),
     [],
@@ -37,6 +42,10 @@ export default function Clients() {
     }
     return map
   }, [clients, invoices])
+
+  // Lifetime value, payment habit and badges, in the default currency.
+  const currency = profile.default_currency
+  const health = useMemo(() => clientHealth(clients, invoices, todayISO(), currency), [clients, invoices, currency])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -122,6 +131,7 @@ export default function Clients() {
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {filtered.map((c) => {
             const st = stats.get(c.id)
+            const h = health.get(c.id)
             return (
               <Card key={c.id} className="flex flex-col p-5">
                 <div className="flex items-start gap-3">
@@ -131,6 +141,20 @@ export default function Clients() {
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-semibold text-zinc-900">{c.name}</p>
                     {c.company && <p className="truncate text-sm text-zinc-500">{c.company}</p>}
+                    {h && (h.top || h.paysLate || h.dormant) && (
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        {h.top && (
+                          <HealthBadge icon={<Crown className="size-3" style={{ color: VIZ.series1 }} />} label="Top client" />
+                        )}
+                        {h.paysLate && (
+                          <HealthBadge
+                            icon={<Clock className="size-3" style={{ color: VIZ.status.serious }} />}
+                            label={`Pays late · ${h.avgDaysLate} days`}
+                          />
+                        )}
+                        {h.dormant && <HealthBadge icon={<Moon className="size-3 text-zinc-400" />} label="Dormant" />}
+                      </div>
+                    )}
                   </div>
                   <div className="flex">
                     <button onClick={() => open(c)} className="rounded-md p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" aria-label={`Edit ${c.name}`}>
@@ -153,6 +177,30 @@ export default function Clients() {
                     </a>
                   )}
                 </div>
+                {h && h.invoiceCount > 0 && (
+                  <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 rounded-lg bg-zinc-50 px-3 py-2.5 text-xs">
+                    <div>
+                      <dt className="text-zinc-500">Received (lifetime)</dt>
+                      <dd className="font-medium text-zinc-900">{formatMoneyWhole(h.lifetimeReceived, currency)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-zinc-500">Last invoiced</dt>
+                      <dd className="font-medium text-zinc-900">{h.lastInvoiced ? relativeDays(h.lastInvoiced) : '—'}</dd>
+                    </div>
+                    <div className="col-span-2">
+                      <dt className="text-zinc-500">Payment habit</dt>
+                      <dd className="font-medium text-zinc-900">
+                        {h.avgDaysLate === null
+                          ? 'No payments yet'
+                          : h.avgDaysLate > 0
+                            ? `Pays ${h.avgDaysLate} days late on average`
+                            : h.avgDaysLate < 0
+                              ? `Pays ${Math.abs(h.avgDaysLate)} days early on average`
+                              : 'Pays on time'}
+                      </dd>
+                    </div>
+                  </dl>
+                )}
                 <div className="mt-4 flex items-end justify-between gap-2 border-t border-zinc-100 pt-3">
                   <Link to={`/invoices?client=${c.id}`} className="text-sm text-zinc-500 hover:text-indigo-600">
                     {st?.count ?? 0} invoice{st?.count === 1 ? '' : 's'}
@@ -232,6 +280,16 @@ export default function Clients() {
         onConfirm={confirmDelete}
       />
     </>
+  )
+}
+
+/** Small badge: icon + label (status is never shown by colour alone). */
+function HealthBadge({ icon, label }: { icon: ReactNode; label: string }) {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-md bg-white px-1.5 py-0.5 text-[11px] font-medium text-zinc-700 ring-1 ring-zinc-200">
+      {icon}
+      {label}
+    </span>
   )
 }
 

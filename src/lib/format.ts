@@ -29,6 +29,27 @@ export function formatMoney(amount: number, currency: string): string {
   return moneyFormatter(currency).format(Number(amount) || 0)
 }
 
+/** Same symbol choice as formatMoney, without decimals (e.g. "RM 2,000") — for chart axes and tiles. */
+export function formatMoneyWhole(amount: number, currency: string): string {
+  return formatMoneyWith(amount, currency, { maximumFractionDigits: 0, minimumFractionDigits: 0 })
+}
+
+/** Compact money for axes that reach 10,000+ (e.g. "RM 12K", "RM 1.2M"). */
+export function formatMoneyCompact(amount: number, currency: string): string {
+  return formatMoneyWith(amount, currency, { notation: 'compact', minimumFractionDigits: 0, maximumFractionDigits: 1 })
+}
+
+function formatMoneyWith(amount: number, currency: string, extra: Intl.NumberFormatOptions): string {
+  const display = moneyFormatter(currency).resolvedOptions().currencyDisplay as Intl.NumberFormatOptions['currencyDisplay']
+  try {
+    return new Intl.NumberFormat('en-US', { style: 'currency', currency, currencyDisplay: display, ...extra }).format(
+      Number(amount) || 0,
+    )
+  } catch {
+    return new Intl.NumberFormat('en-US', extra).format(Number(amount) || 0)
+  }
+}
+
 /** The PDF's built-in Helvetica covers Latin-1 + €; other symbols (₹ ₱ ₩ ฿…) fall back to the ISO code. */
 export function formatMoneyPdf(amount: number, currency: string): string {
   const s = formatMoney(amount, currency)
@@ -104,6 +125,18 @@ export function addDaysISO(s: string, days: number): string {
 
 export function daysBetween(from: string, to: string): number {
   return Math.round((parseISODate(to).getTime() - parseISODate(from).getTime()) / 86_400_000)
+}
+
+/** "today", "yesterday", "5 days ago", "3 months ago", "2 years ago". */
+export function relativeDays(from: string, today: string = todayISO()): string {
+  const d = daysBetween(from, today)
+  if (d <= 0) return d === 0 ? 'today' : `in ${-d} day${d === -1 ? '' : 's'}`
+  if (d === 1) return 'yesterday'
+  if (d < 45) return `${d} days ago`
+  const months = Math.round(d / 30.4)
+  if (months < 18) return `${months} month${months === 1 ? '' : 's'} ago`
+  const years = Math.round(d / 365)
+  return `${years} year${years === 1 ? '' : 's'} ago`
 }
 
 export function formatDate(s?: string | null): string {

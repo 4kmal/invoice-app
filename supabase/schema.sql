@@ -30,6 +30,11 @@ create table if not exists public.business_profiles (
   default_terms       text check (char_length(default_terms) <= 2000),
   invoice_prefix      text not null default 'INV-' check (char_length(invoice_prefix) <= 20),
   next_invoice_number integer not null default 1 check (next_invoice_number >= 1),
+  -- Planning (Insights / Dashboard)
+  monthly_goal        numeric(12, 2) check (monthly_goal is null or monthly_goal >= 0),
+  tax_reserve_pct     numeric(5, 2) not null default 0 check (tax_reserve_pct between 0 and 100),
+  billable_hours      numeric(6, 1) check (billable_hours is null or billable_hours between 0 and 744),
+  timezone            text not null default 'Asia/Kuala_Lumpur' check (char_length(timezone) <= 64),
   created_at          timestamptz not null default now(),
   updated_at          timestamptz not null default now()
 );
@@ -83,6 +88,11 @@ create table if not exists public.invoices (
 alter table public.invoices add column if not exists client_phone text check (char_length(client_phone) <= 60);
 alter table public.business_profiles add column if not exists payment_logos text[] not null default '{}'
   check (cardinality(payment_logos) <= 12);
+alter table public.business_profiles
+  add column if not exists monthly_goal numeric(12, 2) check (monthly_goal is null or monthly_goal >= 0),
+  add column if not exists tax_reserve_pct numeric(5, 2) not null default 0 check (tax_reserve_pct between 0 and 100),
+  add column if not exists billable_hours numeric(6, 1) check (billable_hours is null or billable_hours between 0 and 744),
+  add column if not exists timezone text not null default 'Asia/Kuala_Lumpur' check (char_length(timezone) <= 64);
 
 create index if not exists invoices_user_issue_idx on public.invoices (user_id, issue_date desc);
 create index if not exists invoices_client_idx on public.invoices (client_id);

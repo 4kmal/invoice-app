@@ -1,12 +1,16 @@
 import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { FilePlus2, FileText, Search, X } from 'lucide-react'
-import { listInvoices } from '../lib/api'
-import { displayStatus } from '../lib/format'
+import { Download, FilePlus2, FileText, Search, X } from 'lucide-react'
+import { listInvoices, listInvoicesForExport } from '../lib/api'
+import { downloadCsv } from '../lib/csv'
+import { displayStatus, todayISO } from '../lib/format'
+import { errorMessage } from '../lib/supabase'
+import { computeTotals } from '../lib/totals'
 import { useAsync } from '../lib/useAsync'
 import type { DisplayStatus } from '../lib/types'
+import { useToast } from '../context/ToastProvider'
 import { InvoiceRows } from '../components/InvoiceRows'
-import { buttonClass, Card, cx, EmptyState, ErrorBox, inputClass, PageHeader, PageLoader } from '../components/ui'
+import { Button, buttonClass, Card, cx, EmptyState, ErrorBox, inputClass, PageHeader, PageLoader } from '../components/ui'
 
 const TABS: { key: DisplayStatus | 'all'; label: string }[] = [
   { key: 'all', label: 'All' },
@@ -20,7 +24,9 @@ export default function Invoices() {
   const { data, error, loading, reload } = useAsync(listInvoices, [])
   const [params, setParams] = useSearchParams()
   const [query, setQuery] = useState('')
-  const tab = (params.get('status') as DisplayStatus | null) ?? 'all'
+  const [exporting, setExporting] = useState(false)
+  const toast = useToast()
+  const tab =(params.get('status') as DisplayStatus | null) ?? 'all'
   const clientId = params.get('client')
 
   const all = data ?? []
@@ -48,6 +54,34 @@ export default function Invoices() {
     })
   }, [scoped, tab, query])
 
+  async function exportCsv() {
+    setExporting(true)
+    try {
+      const shown = new Set(filtered.map((i) => i.id))
+      const rows = (await listInvoicesForExport()).filter((r) => shown.has(r.id))
+      const header = [
+        'Invoice no.', 'Status', 'Client', 'Company', 'Client email', 'Issue date', 'Due date', 'Paid date',
+        'Currency', 'Subtotal', 'Discount', 'Tax', 'Total', 'Payment method', 'Payment reference',
+      ]
+      const body = rows.map((r) => {
+        // Discount and tax amounts aren't stored; derive them from the subtotal exactly like the invoice does.
+        const t = computeTotals([{ quantity: 1, unit_price: Number(r.subtotal) }], r.discount_type, Number(r.discount_value), Number(r.tax_rate))
+        const status = displayStatus(r)
+        return [
+          r.number, status[0].toUpperCase() + status.slice(1), r.client_name, r.client_company, r.client_email,
+          r.issue_date, r.due_date, r.paid_at, r.currency,
+          Number(r.subtotal), t.discount, t.tax, Number(r.total), r.payment_method, r.payment_reference,
+        ]
+      })
+      downloadCsv(`invoices-${todayISO()}${tab !== 'all' ? `-${tab}` : ''}.csv`, [header, ...body])
+      toast.success(`Exported ${rows.length} invoice${rows.length === 1 ? '' : 's'}.`)
+    } catch (err) {
+      toast.error(errorMessage(err))
+    } finally {
+      setExporting(false)
+    }
+  }
+
   function setParam(key: string, value: string | null) {
     const next = new URLSearchParams(params)
     if (value === null) next.delete(key)
@@ -64,9 +98,20 @@ export default function Invoices() {
         title="Invoices"
         description="Every invoice and receipt you've created."
         actions={
-          <Link to={clientId ? `/invoices/new?client=${clientId}` : '/invoices/new'} className={buttonClass('primary')}>
-            <FilePlus2 className="size-4" /> New invoice
-          </Link>
+          <>
+            <Button
+              variant="secondary"
+              loading={exporting}
+              disabled={filtered.length === 0}
+              onClick={exportCsv}
+              title="Download the invoices currently shown as a spreadsheet"
+            >
+              <Download className="size-4" /> Export CSV
+            </Button>
+            <Link to={clientId ? `/invoices/new?client=${clientId}` : '/invoices/new'} className={buttonClass('primary')}>
+              <FilePlus2 className="size-4" /> New invoice
+            </Link>
+          </>
         }
       />
 

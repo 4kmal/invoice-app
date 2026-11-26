@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useNavigate, useParams } from 'react-router'
 import { AuthProvider, useAuth } from './context/AuthProvider'
 import { ProfileProvider } from './context/ProfileProvider'
@@ -12,6 +12,10 @@ import InvoiceEditor from './pages/InvoiceEditor'
 import InvoiceView from './pages/InvoiceView'
 import Clients from './pages/Clients'
 import Settings from './pages/Settings'
+import { PageLoader } from './components/ui'
+
+// Charts (Recharts) load only when Insights is opened.
+const Insights = lazy(() => import('./pages/Insights'))
 
 // Keyed by id so moving between invoices (or new → edit) starts with fresh state.
 function EditorRoute() {
@@ -49,6 +53,14 @@ export default function App() {
                 <Route path="invoices/new" element={<EditorRoute />} />
                 <Route path="invoices/:id" element={<ViewRoute />} />
                 <Route path="invoices/:id/edit" element={<EditorRoute />} />
+                <Route
+                  path="insights"
+                  element={
+                    <Suspense fallback={<PageLoader />}>
+                      <Insights />
+                    </Suspense>
+                  }
+                />
                 <Route path="clients" element={<Clients />} />
                 <Route path="settings" element={<Settings />} />
               </Route>

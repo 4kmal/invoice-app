@@ -5,6 +5,7 @@ import type {
   Client,
   ClientInput,
   DocData,
+  Invoice,
   InvoiceDraft,
   InvoiceSummary,
   InvoiceWithItems,
@@ -35,7 +36,14 @@ export async function fetchProfile(userId: string): Promise<BusinessProfile> {
 
   const created = await supabase
     .from('business_profiles')
-    .upsert({ user_id: userId, default_currency: guessCurrency() }, { onConflict: 'user_id', ignoreDuplicates: true })
+    .upsert(
+      {
+        user_id: userId,
+        default_currency: guessCurrency(),
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kuala_Lumpur',
+      },
+      { onConflict: 'user_id', ignoreDuplicates: true },
+    )
   check(created.error)
 
   const again = await supabase.from('business_profiles').select('*').eq('user_id', userId).single()
@@ -104,6 +112,25 @@ export async function listInvoices(): Promise<InvoiceSummary[]> {
     .order('created_at', { ascending: false })
   check(error)
   return (data ?? []) as InvoiceSummary[]
+}
+
+export type InvoiceExportRow = InvoiceSummary &
+  Pick<
+    Invoice,
+    'subtotal' | 'tax_label' | 'tax_rate' | 'discount_type' | 'discount_value' | 'client_email' | 'payment_method' | 'payment_reference'
+  >
+
+/** Everything an accountant needs per invoice (no line items). */
+export async function listInvoicesForExport(): Promise<InvoiceExportRow[]> {
+  const { data, error } = await supabase
+    .from('invoices')
+    .select(
+      `${SUMMARY_COLUMNS}, subtotal, tax_label, tax_rate, discount_type, discount_value, client_email, payment_method, payment_reference`,
+    )
+    .order('issue_date', { ascending: true })
+    .order('created_at', { ascending: true })
+  check(error)
+  return (data ?? []) as InvoiceExportRow[]
 }
 
 export async function getInvoice(id: string): Promise<InvoiceWithItems> {

@@ -1,6 +1,11 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { formatDate, formatMoney } from '../lib/format'
 import { computeTotals, lineAmount, splitDescription } from '../lib/totals'
+import { detectBank, POWERED_BY, type BankKey } from '../lib/branding'
+import exepertLogo from '../assets/exepert-logo.jpg'
+import cimbLogo from '../assets/banks/cimb.png'
+
+const BANK_LOGOS: Record<BankKey, string> = { cimb: cimbLogo }
 import type { BusinessProfile, DocData, DocMode } from '../lib/types'
 
 /** A4 width in CSS pixels at 96 dpi. */
@@ -57,6 +62,7 @@ export function InvoiceDocument({ data, profile, mode }: DocProps) {
   const receipt = mode === 'receipt'
   const paid = data.status === 'paid'
   const contact = [profile.email, profile.phone, profile.website].filter(Boolean)
+  const bank = detectBank(profile.payment_details)
 
   const meta: [string, string][] = receipt
     ? [
@@ -74,7 +80,7 @@ export function InvoiceDocument({ data, profile, mode }: DocProps) {
       ]
 
   return (
-    <div className="invoice-doc relative bg-white text-[13px] leading-relaxed text-zinc-700" style={{ minHeight: 1123, padding: 56 }}>
+    <div className="invoice-doc relative flex flex-col bg-white text-[13px] leading-relaxed text-zinc-700" style={{ minHeight: 1123, padding: 56 }}>
       {/* Header */}
       <div className="flex items-start justify-between gap-10">
         <div className="min-w-0 flex-1">
@@ -188,16 +194,16 @@ export function InvoiceDocument({ data, profile, mode }: DocProps) {
 
       {/* Footer blocks */}
       <div className="mt-10 grid grid-cols-2 gap-8">
-        {!receipt && !paid && profile.payment_details && (
-          <Block title="Payment details">{profile.payment_details}</Block>
-        )}
         {data.notes && <Block title="Notes">{data.notes}</Block>}
+        {!receipt && !paid && profile.payment_details && (
+          <Block title="Payment instructions" logo={bank ? BANK_LOGOS[bank.key] : undefined} logoAlt={bank?.name}>
+            {profile.payment_details}
+          </Block>
+        )}
         {data.terms && <Block title="Terms">{data.terms}</Block>}
       </div>
 
-      <p className="mt-12 text-center text-xs text-zinc-400">
-        {receipt ? 'Thank you for your payment!' : 'Thank you for your business!'}
-      </p>
+      <PoweredBy />
     </div>
   )
 }
@@ -211,11 +217,29 @@ function Row({ label, value }: { label: string; value: string }) {
   )
 }
 
-function Block({ title, children }: { title: string; children: ReactNode }) {
+function Block({ title, logo, logoAlt, children }: { title: string; logo?: string; logoAlt?: string; children: ReactNode }) {
   return (
     <div className="break-inside-avoid">
       <p className="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">{title}</p>
+      {logo && <img src={logo} alt={logoAlt ?? ''} className="mt-2 mb-1 h-5 w-auto" />}
       <p className="mt-1 whitespace-pre-line text-zinc-600">{children}</p>
+    </div>
+  )
+}
+
+/** Subtle platform footer, pinned to the bottom of the page. */
+function PoweredBy() {
+  return (
+    <div className="mt-auto pt-12">
+      <div className="flex items-center justify-center gap-1.5 border-t border-zinc-100 pt-4 text-[11px] text-zinc-400">
+        <span>Powered by</span>
+        <img src={exepertLogo} alt="" className="size-4 rounded-[3px]" />
+        <span className="font-medium text-zinc-500">{POWERED_BY.name}</span>
+        <span aria-hidden="true">·</span>
+        <a href={POWERED_BY.url} target="_blank" rel="noreferrer" className="hover:text-zinc-600">
+          {POWERED_BY.site}
+        </a>
+      </div>
     </div>
   )
 }

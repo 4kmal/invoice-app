@@ -1,8 +1,13 @@
 // Vector PDF version of InvoiceDocument, built with @react-pdf/renderer.
 // Loaded on demand (see lib/pdf.ts) so the PDF engine isn't in the main bundle.
-import { Document, Image, Page, StyleSheet, Text, View } from '@react-pdf/renderer'
+import { Document, Image, Link, Page, StyleSheet, Text, View } from '@react-pdf/renderer'
 import { formatDate, formatMoneyPdf } from '../lib/format'
 import { computeTotals, lineAmount, splitDescription } from '../lib/totals'
+import { detectBank, POWERED_BY, type BankKey } from '../lib/branding'
+import exepertLogo from '../assets/exepert-logo.jpg?inline'
+import cimbLogo from '../assets/banks/cimb.png?inline'
+
+const BANK_LOGOS: Record<BankKey, string> = { cimb: cimbLogo }
 import type { BusinessProfile, DocData, DocMode } from '../lib/types'
 
 const C = {
@@ -17,7 +22,8 @@ const C = {
 }
 
 const s = StyleSheet.create({
-  page: { padding: 42, fontSize: 9.5, color: C.body, fontFamily: 'Helvetica', lineHeight: 1.45 },
+  // Extra bottom padding keeps content clear of the fixed footer.
+  page: { padding: 42, paddingBottom: 64, fontSize: 9.5, color: C.body, fontFamily: 'Helvetica', lineHeight: 1.45 },
   row: { flexDirection: 'row' },
   between: { flexDirection: 'row', justifyContent: 'space-between' },
   bold: { fontFamily: 'Helvetica-Bold' },
@@ -78,7 +84,22 @@ const s = StyleSheet.create({
     letterSpacing: 4,
     opacity: 0.75,
   },
-  footer: { position: 'absolute', bottom: 28, left: 42, right: 42, textAlign: 'center', fontSize: 8, color: C.faint },
+  footer: {
+    position: 'absolute',
+    bottom: 24,
+    left: 42,
+    right: 42,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: C.soft,
+    fontSize: 7.5,
+    color: C.faint,
+  },
+  footerLogo: { width: 10, height: 10, borderRadius: 2, marginHorizontal: 4 },
+  bankLogo: { height: 13, alignSelf: 'flex-start', objectFit: 'contain', marginTop: 5, marginBottom: 1 },
 })
 
 export function InvoicePdfDocument({
@@ -95,6 +116,7 @@ export function InvoicePdfDocument({
   const receipt = mode === 'receipt'
   const paid = data.status === 'paid'
   const contact = [profile.email, profile.phone, profile.website].filter(Boolean).join('  ·  ')
+  const bank = detectBank(profile.payment_details)
   const docTitle = `${receipt ? 'Receipt' : 'Invoice'} ${data.number}`
 
   const meta: [string, string][] = receipt
@@ -209,16 +231,26 @@ export function InvoicePdfDocument({
         </View>
 
         <View style={s.blocks}>
-          {!receipt && !paid && profile.payment_details ? (
-            <PdfBlock title="Payment details" body={profile.payment_details} />
-          ) : null}
           {data.notes ? <PdfBlock title="Notes" body={data.notes} /> : null}
+          {!receipt && !paid && profile.payment_details ? (
+            <PdfBlock
+              title="Payment instructions"
+              body={profile.payment_details}
+              logo={bank ? BANK_LOGOS[bank.key] : undefined}
+            />
+          ) : null}
           {data.terms ? <PdfBlock title="Terms" body={data.terms} /> : null}
         </View>
 
-        <Text style={s.footer} fixed>
-          {receipt ? 'Thank you for your payment!' : 'Thank you for your business!'}
-        </Text>
+        <View style={s.footer} fixed>
+          <Text>Powered by</Text>
+          <Image src={exepertLogo} style={s.footerLogo} />
+          <Text style={{ fontFamily: 'Helvetica-Bold', color: C.muted }}>{POWERED_BY.name}</Text>
+          <Text style={{ marginHorizontal: 4 }}>·</Text>
+          <Link src={POWERED_BY.url} style={{ color: C.faint, textDecoration: 'none' }}>
+            {POWERED_BY.site}
+          </Link>
+        </View>
       </Page>
     </Document>
   )
@@ -233,10 +265,11 @@ function TotalLine({ label, value }: { label: string; value: string }) {
   )
 }
 
-function PdfBlock({ title, body }: { title: string; body: string }) {
+function PdfBlock({ title, body, logo }: { title: string; body: string; logo?: string }) {
   return (
     <View style={s.block} wrap={false}>
       <Text style={s.label}>{title}</Text>
+      {logo ? <Image src={logo} style={s.bankLogo} /> : null}
       <Text style={{ marginTop: 3, color: C.body }}>{body}</Text>
     </View>
   )

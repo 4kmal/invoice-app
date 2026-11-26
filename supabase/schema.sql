@@ -20,6 +20,8 @@ create table if not exists public.business_profiles (
   -- storage simple; capped at ~200 KB).
   logo_data           text check (octet_length(logo_data) <= 200000),
   payment_details     text check (char_length(payment_details) <= 2000),
+  -- Keys of payment logos to show (see PAYMENT_LOGOS in src/lib/branding.ts).
+  payment_logos       text[] not null default '{}' check (cardinality(payment_logos) <= 12),
   default_currency    text not null default 'USD' check (char_length(default_currency) = 3),
   default_tax_label   text not null default 'Tax' check (char_length(default_tax_label) <= 40),
   default_tax_rate    numeric(5, 2) not null default 0 check (default_tax_rate between 0 and 100),
@@ -79,6 +81,8 @@ create table if not exists public.invoices (
 );
 -- Columns added after the first release (no-ops on fresh installs).
 alter table public.invoices add column if not exists client_phone text check (char_length(client_phone) <= 60);
+alter table public.business_profiles add column if not exists payment_logos text[] not null default '{}'
+  check (cardinality(payment_logos) <= 12);
 
 create index if not exists invoices_user_issue_idx on public.invoices (user_id, issue_date desc);
 create index if not exists invoices_client_idx on public.invoices (client_id);

@@ -1,6 +1,9 @@
-// Platform branding and bank detection shared by the on-screen invoice and the PDF.
-// Each renderer imports the image files itself: the HTML version uses normal asset URLs,
-// the PDF version inlines them (?inline) so they also work when rendering outside the browser.
+// Platform branding and the payment-logo registry shared by the on-screen invoice, the PDF and Settings.
+// Each renderer imports the image files itself (see paymentLogoUrls.ts and InvoicePdf.tsx):
+// the HTML version uses normal asset URLs, the PDF inlines them so they also work outside the browser.
+//
+// To add a logo: put a PNG in src/assets/payments/<key>.png, add an entry below, and add the
+// import to both src/lib/paymentLogoUrls.ts and src/components/InvoicePdf.tsx.
 
 /** Shown subtly in every invoice/receipt footer. */
 export const POWERED_BY = {
@@ -9,14 +12,27 @@ export const POWERED_BY = {
   site: 'exepert.com',
 }
 
-export type BankKey = 'cimb'
+export type PaymentLogoKey = 'cimb' | 'maybank' | 'rhb' | 'duitnow' | 'tng'
 
-const BANKS: { key: BankKey; name: string; pattern: RegExp }[] = [
-  { key: 'cimb', name: 'CIMB Bank', pattern: /\bCIMB\b/i },
+export interface PaymentLogo {
+  key: PaymentLogoKey
+  name: string
+  kind: 'Bank' | 'E-wallet' | 'Transfer'
+  /** Square/stacked logos are drawn taller than wide wordmarks so both read at a similar size. */
+  shape: 'wide' | 'square'
+}
+
+/** Logos people can pick in Settings → Getting paid. Order here is the order they appear on invoices. */
+export const PAYMENT_LOGOS: PaymentLogo[] = [
+  { key: 'cimb', name: 'CIMB Bank', kind: 'Bank', shape: 'wide' },
+  { key: 'maybank', name: 'Maybank', kind: 'Bank', shape: 'wide' },
+  { key: 'rhb', name: 'RHB Bank', kind: 'Bank', shape: 'wide' },
+  { key: 'duitnow', name: 'DuitNow', kind: 'Transfer', shape: 'square' },
+  { key: 'tng', name: "Touch 'n Go eWallet", kind: 'E-wallet', shape: 'square' },
 ]
 
-/** Finds a known bank mentioned in the payment details, to show its logo. */
-export function detectBank(paymentDetails?: string | null) {
-  if (!paymentDetails) return null
-  return BANKS.find((b) => b.pattern.test(paymentDetails)) ?? null
+/** The chosen logos, in registry order, ignoring unknown keys. */
+export function selectedPaymentLogos(keys?: readonly string[] | null): PaymentLogo[] {
+  if (!keys?.length) return []
+  return PAYMENT_LOGOS.filter((l) => keys.includes(l.key))
 }

@@ -1,12 +1,28 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { formatDate, formatMoney } from '../lib/format'
 import { computeTotals, lineAmount, splitDescription } from '../lib/totals'
-import { detectBank, POWERED_BY, type BankKey } from '../lib/branding'
-import exepertLogo from '../assets/exepert-logo.jpg'
-import cimbLogo from '../assets/banks/cimb.png'
-
-const BANK_LOGOS: Record<BankKey, string> = { cimb: cimbLogo }
+import { POWERED_BY, selectedPaymentLogos } from '../lib/branding'
+import { PAYMENT_LOGO_URLS } from '../lib/paymentLogoUrls'
+import { boldSegments } from '../lib/richtext'
 import type { BusinessProfile, DocData, DocMode } from '../lib/types'
+import exepertLogo from '../assets/exepert-logo.jpg'
+
+/** Renders **bold** markers as <strong>; keep inside a whitespace-pre-line element for line breaks. */
+export function RichText({ text }: { text: string | null | undefined }) {
+  return (
+    <>
+      {boldSegments(text).map((s, i) =>
+        s.bold ? (
+          <strong key={i} className="font-semibold text-zinc-900">
+            {s.text}
+          </strong>
+        ) : (
+          <Fragment key={i}>{s.text}</Fragment>
+        ),
+      )}
+    </>
+  )
+}
 
 /** A4 width in CSS pixels at 96 dpi. */
 export const PAPER_WIDTH = 794
@@ -62,7 +78,11 @@ export function InvoiceDocument({ data, profile, mode }: DocProps) {
   const receipt = mode === 'receipt'
   const paid = data.status === 'paid'
   const contact = [profile.email, profile.phone, profile.website].filter(Boolean)
-  const bank = detectBank(profile.payment_details)
+  const paymentLogos = selectedPaymentLogos(profile.payment_logos).map((l) => ({
+    src: PAYMENT_LOGO_URLS[l.key],
+    name: l.name,
+    square: l.shape === 'square',
+  }))
 
   const meta: [string, string][] = receipt
     ? [
@@ -144,8 +164,12 @@ export function InvoiceDocument({ data, profile, mode }: DocProps) {
             return (
             <tr key={i} className="border-b border-zinc-100 align-top">
               <td className="py-3 pr-4">
-                <p className="text-zinc-900">{title || '—'}</p>
-                {details && <p className="text-xs whitespace-pre-line text-zinc-500">{details}</p>}
+                <p className="text-zinc-900">{title ? <RichText text={title} /> : '—'}</p>
+                {details && (
+                  <p className="text-xs whitespace-pre-line text-zinc-500">
+                    <RichText text={details} />
+                  </p>
+                )}
               </td>
               <td className="py-3 pr-4 text-right tabular-nums">{Number(item.quantity) || 0}</td>
               <td className="py-3 pr-4 text-right tabular-nums">{money(Number(item.unit_price) || 0)}</td>
@@ -194,13 +218,11 @@ export function InvoiceDocument({ data, profile, mode }: DocProps) {
 
       {/* Footer blocks */}
       <div className="mt-10 grid grid-cols-2 gap-8">
-        {data.notes && <Block title="Notes">{data.notes}</Block>}
-        {!receipt && !paid && profile.payment_details && (
-          <Block title="Payment instructions" logo={bank ? BANK_LOGOS[bank.key] : undefined} logoAlt={bank?.name}>
-            {profile.payment_details}
-          </Block>
+        {data.notes && <Block title="Notes" text={data.notes} />}
+        {!receipt && !paid && (profile.payment_details || paymentLogos.length > 0) && (
+          <Block title="Payment instructions" text={profile.payment_details} logos={paymentLogos} />
         )}
-        {data.terms && <Block title="Terms">{data.terms}</Block>}
+        {data.terms && <Block title="Terms" text={data.terms} />}
       </div>
 
       <PoweredBy />
@@ -217,12 +239,30 @@ function Row({ label, value }: { label: string; value: string }) {
   )
 }
 
-function Block({ title, logo, logoAlt, children }: { title: string; logo?: string; logoAlt?: string; children: ReactNode }) {
+function Block({
+  title,
+  text,
+  logos = [],
+}: {
+  title: string
+  text: string | null
+  logos?: { src: string; name: string; square: boolean }[]
+}) {
   return (
     <div className="break-inside-avoid">
       <p className="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">{title}</p>
-      {logo && <img src={logo} alt={logoAlt ?? ''} className="mt-2 mb-1 h-5 w-auto" />}
-      <p className="mt-1 whitespace-pre-line text-zinc-600">{children}</p>
+      {logos.length > 0 && (
+        <div className="mt-2 mb-1 flex flex-wrap items-center gap-x-3 gap-y-2">
+          {logos.map((l) => (
+            <img key={l.name} src={l.src} alt={l.name} title={l.name} className={l.square ? 'h-7 w-auto' : 'h-5 w-auto'} />
+          ))}
+        </div>
+      )}
+      {text && (
+        <p className="mt-1 whitespace-pre-line text-zinc-600">
+          <RichText text={text} />
+        </p>
+      )}
     </div>
   )
 }

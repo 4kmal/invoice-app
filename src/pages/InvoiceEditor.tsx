@@ -10,7 +10,7 @@ import type { BusinessProfile, Client, DiscountType, DocData, InvoiceStatus, Inv
 import { useLoadedProfile, useProfile } from '../context/ProfileProvider'
 import { useToast } from '../context/ToastProvider'
 import { InvoiceDocument, PaperPreview } from '../components/InvoiceDocument'
-import { Button, buttonClass, Card, cx, ErrorBox, Field, inputClass, Modal, PageHeader, PageLoader } from '../components/ui'
+import { Button, buttonClass, Card, cx, ErrorBox, Field, inputClass, Modal, PageHeader, PageLoader, RichTextarea } from '../components/ui'
 
 interface ItemRow {
   key: string
@@ -409,11 +409,12 @@ export default function InvoiceEditor({ id }: { id?: string }) {
                   key={row.key}
                   className="grid grid-cols-[4.5rem_minmax(0,1fr)_minmax(0,1fr)_2rem] items-center gap-2 border-b border-zinc-100 pb-4 last:border-0 sm:grid-cols-[minmax(0,1fr)_4.5rem_7.5rem_7rem_2rem] sm:border-0 sm:pb-0"
                 >
-                  <textarea
+                  <RichTextarea
+                    toolbar={false}
                     aria-label={`Item ${idx + 1} description`}
                     value={row.description}
                     rows={Math.min(4, Math.max(1, row.description.split('\n').length))}
-                    onChange={(e) => setItem(row.key, { description: e.target.value })}
+                    onValueChange={(v) => setItem(row.key, { description: v })}
                     placeholder={'e.g. Website redesign\nDetails on the next line (optional)'}
                     className={cx(inputClass, 'col-span-4 resize-none sm:col-span-1')}
                   />
@@ -450,7 +451,7 @@ export default function InvoiceEditor({ id }: { id?: string }) {
               <Button variant="ghost" size="sm" className="text-indigo-600" onClick={() => setItems((r) => [...r, newRow()])}>
                 <Plus className="size-4" /> Add line
               </Button>
-              <p className="text-xs text-zinc-400">Press Enter in a description to add a detail line, e.g. a project URL.</p>
+              <p className="text-xs text-zinc-400">Enter adds a detail line (e.g. a project URL). Ctrl+B makes selected text bold.</p>
             </div>
 
             <div className="mt-6 grid gap-6 border-t border-zinc-100 pt-5 sm:grid-cols-2">
@@ -516,12 +517,12 @@ export default function InvoiceEditor({ id }: { id?: string }) {
           <Card className="grid gap-4 p-5 sm:grid-cols-2">
             <Field label="Notes" hint="Shown on the invoice, e.g. a thank-you or project summary.">
               {(fid) => (
-                <textarea id={fid} rows={3} value={form.notes} onChange={(e) => set('notes', e.target.value)} className={inputClass} />
+                <RichTextarea id={fid} rows={3} value={form.notes} onValueChange={(v) => set('notes', v)} className={inputClass} />
               )}
             </Field>
             <Field label="Terms" hint="e.g. late fees, ownership of work after payment.">
               {(fid) => (
-                <textarea id={fid} rows={3} value={form.terms} onChange={(e) => set('terms', e.target.value)} className={inputClass} />
+                <RichTextarea id={fid} rows={3} value={form.terms} onValueChange={(v) => set('terms', v)} className={inputClass} />
               )}
             </Field>
           </Card>

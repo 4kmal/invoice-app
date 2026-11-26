@@ -1,6 +1,8 @@
 import { useRef, useState, type ReactNode } from 'react'
-import { ImagePlus, LogOut, Trash2 } from 'lucide-react'
+import { Check, ImagePlus, LogOut, Trash2 } from 'lucide-react'
 import { updateProfile } from '../lib/api'
+import { PAYMENT_LOGOS } from '../lib/branding'
+import { PAYMENT_LOGO_URLS } from '../lib/paymentLogoUrls'
 import { allCurrencies, COMMON_CURRENCIES, currencyName } from '../lib/format'
 import { fileToLogoDataUrl } from '../lib/image'
 import { errorMessage, supabase } from '../lib/supabase'
@@ -8,7 +10,7 @@ import type { BusinessProfile } from '../lib/types'
 import { useAuth } from '../context/AuthProvider'
 import { useLoadedProfile, useProfile } from '../context/ProfileProvider'
 import { useToast } from '../context/ToastProvider'
-import { Button, Card, Field, inputClass, PageHeader } from '../components/ui'
+import { Button, Card, cx, Field, inputClass, PageHeader, RichTextarea } from '../components/ui'
 
 type Editable = Omit<BusinessProfile, 'user_id'>
 
@@ -27,6 +29,10 @@ export default function Settings() {
   const text = (k: keyof Editable) => ({
     value: (form[k] as string | null) ?? '',
     onChange: (e: { target: { value: string } }) => set(k, e.target.value as never),
+  })
+  const rich = (k: 'payment_details' | 'default_notes' | 'default_terms') => ({
+    value: form[k] ?? '',
+    onValueChange: (v: string) => set(k, v),
   })
 
   async function save() {
@@ -132,12 +138,19 @@ export default function Settings() {
         </Section>
 
         <Section title="Getting paid" description="Shown on unpaid invoices so clients know how to pay you.">
-          <Field label="Payment details" hint="Bank name, account name and number, PayPal/Wise email, payment link…">
+          <Field
+            label="Payment details"
+            hint={<>Bank name, account name and number, PayPal/Wise email, payment link… Select text and press <b>B</b> (or Ctrl+B) to make it <b>bold</b>, e.g. your account number.</>}
+          >
             {(id) => (
-              <textarea id={id} rows={4} {...text('payment_details')} className={inputClass}
+              <RichTextarea id={id} rows={4} {...rich('payment_details')} className={inputClass}
                 placeholder={'Bank: Example Bank\nAccount name: Your Name\nAccount no.: 1234 5678 90'} />
             )}
           </Field>
+          <PaymentLogoPicker
+            value={form.payment_logos ?? []}
+            onChange={(keys) => set('payment_logos', keys)}
+          />
         </Section>
 
         <Section title="Invoice defaults" description="Pre-filled on every new invoice. You can still change them per invoice.">
@@ -180,11 +193,11 @@ export default function Settings() {
               )}
             </Field>
             <Field label="Default notes" className="sm:col-span-2">
-              {(id) => <textarea id={id} rows={3} {...text('default_notes')} className={inputClass} placeholder="Thank you for your business!" />}
+              {(id) => <RichTextarea id={id} rows={3} {...rich('default_notes')} className={inputClass} placeholder="Thank you for your business!" />}
             </Field>
             <Field label="Default terms" className="sm:col-span-2">
               {(id) => (
-                <textarea id={id} rows={3} {...text('default_terms')} className={inputClass}
+                <RichTextarea id={id} rows={3} {...rich('default_terms')} className={inputClass}
                   placeholder="Payment due within 14 days. Source files are handed over once paid in full." />
               )}
             </Field>
@@ -205,6 +218,47 @@ export default function Settings() {
         </Section>
       </div>
     </>
+  )
+}
+
+/** Toggle cards for the bank / e-wallet logos shown above the payment instructions. */
+function PaymentLogoPicker({ value, onChange }: { value: string[]; onChange: (keys: string[]) => void }) {
+  const toggle = (key: string) =>
+    onChange(value.includes(key) ? value.filter((k) => k !== key) : [...value, key])
+  return (
+    <fieldset className="mt-5">
+      <legend className="mb-1.5 text-sm font-medium text-zinc-700">Payment logos</legend>
+      <p className="mb-3 text-xs text-zinc-500">Shown above your payment details so clients spot how to pay. Pick any that apply.</p>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        {PAYMENT_LOGOS.map((logo) => {
+          const on = value.includes(logo.key)
+          return (
+            <button
+              key={logo.key}
+              type="button"
+              role="checkbox"
+              aria-checked={on}
+              onClick={() => toggle(logo.key)}
+              className={cx(
+                'relative flex flex-col items-center gap-2 rounded-lg bg-white px-3 pt-4 pb-2.5 text-center ring-1 transition',
+                on ? 'ring-2 ring-indigo-600' : 'ring-zinc-200 hover:ring-zinc-300',
+              )}
+            >
+              {on && (
+                <span className="absolute top-1.5 right-1.5 flex size-4 items-center justify-center rounded-full bg-indigo-600 text-white">
+                  <Check className="size-3" />
+                </span>
+              )}
+              <img src={PAYMENT_LOGO_URLS[logo.key]} alt="" className="h-7 w-auto max-w-full object-contain" />
+              <span className="text-xs leading-tight text-zinc-700">
+                {logo.name}
+                <span className="block text-[10px] text-zinc-400">{logo.kind}</span>
+              </span>
+            </button>
+          )
+        })}
+      </div>
+    </fieldset>
   )
 }
 

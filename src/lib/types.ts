@@ -13,6 +13,8 @@ export interface BusinessProfile {
   tax_id: string | null
   logo_data: string | null
   payment_details: string | null
+  /** Keys from PAYMENT_LOGOS (lib/branding.ts) shown above the payment instructions. */
+  payment_logos: string[]
   default_currency: string
   default_tax_label: string
   default_tax_rate: number

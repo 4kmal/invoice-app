@@ -1,6 +1,7 @@
-import { useEffect, useId, type ButtonHTMLAttributes, type ReactNode } from 'react'
-import { Loader2, X } from 'lucide-react'
+import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from 'react'
+import { Bold, Loader2, X } from 'lucide-react'
 import type { DisplayStatus } from '../lib/types'
+import { toggleBold } from '../lib/richtext'
 
 export function cx(...classes: (string | false | null | undefined)[]): string {
   return classes.filter(Boolean).join(' ')
@@ -65,6 +66,62 @@ export const inputClass = cx(
   'focus:ring-2 focus:ring-inset focus:ring-indigo-600 focus:outline-none',
   'disabled:bg-zinc-50 disabled:text-zinc-500',
 )
+
+interface RichTextareaProps extends Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'value' | 'onChange'> {
+  value: string
+  onValueChange: (value: string) => void
+  /** Show the floating B button (Ctrl/Cmd+B works either way). */
+  toolbar?: boolean
+}
+
+/** Textarea where **double asterisks** mean bold: B button / Ctrl+B wraps the selection. */
+export function RichTextarea({ value, onValueChange, toolbar = true, className, onKeyDown, ...rest }: RichTextareaProps) {
+  const ref = useRef<HTMLTextAreaElement>(null)
+
+  const applyBold = () => {
+    const el = ref.current
+    if (!el) return
+    const next = toggleBold(value, el.selectionStart, el.selectionEnd)
+    onValueChange(next.value)
+    requestAnimationFrame(() => {
+      el.focus()
+      el.setSelectionRange(next.start, next.end)
+    })
+  }
+
+  const textarea = (
+    <textarea
+      ref={ref}
+      value={value}
+      onChange={(e) => onValueChange(e.target.value)}
+      onKeyDown={(e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+          e.preventDefault()
+          applyBold()
+        }
+        onKeyDown?.(e)
+      }}
+      className={cx(className, toolbar && 'pr-10')}
+      {...rest}
+    />
+  )
+  if (!toolbar) return textarea
+  return (
+    <div className="relative">
+      {textarea}
+      <button
+        type="button"
+        onMouseDown={(e) => e.preventDefault()} // keep the textarea's selection
+        onClick={applyBold}
+        title="Bold (Ctrl+B)"
+        aria-label="Make selected text bold"
+        className="absolute top-1.5 right-1.5 flex size-7 items-center justify-center rounded-md text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+      >
+        <Bold className="size-4" />
+      </button>
+    </div>
+  )
+}
 
 interface FieldProps {
   label: string

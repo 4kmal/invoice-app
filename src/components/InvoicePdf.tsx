@@ -3,12 +3,31 @@
 import { Document, Image, Link, Page, StyleSheet, Text, View } from '@react-pdf/renderer'
 import { formatDate, formatMoneyPdf } from '../lib/format'
 import { computeTotals, lineAmount, splitDescription } from '../lib/totals'
-import { detectBank, POWERED_BY, type BankKey } from '../lib/branding'
-import exepertLogo from '../assets/exepert-logo.jpg?inline'
-import cimbLogo from '../assets/banks/cimb.png?inline'
-
-const BANK_LOGOS: Record<BankKey, string> = { cimb: cimbLogo }
+import { POWERED_BY, selectedPaymentLogos, type PaymentLogoKey } from '../lib/branding'
+import { boldSegments } from '../lib/richtext'
 import type { BusinessProfile, DocData, DocMode } from '../lib/types'
+// Inlined (data URLs) so the PDF engine never has to fetch them.
+import exepertLogo from '../assets/exepert-logo.jpg?inline'
+import cimb from '../assets/payments/cimb.png?inline'
+import maybank from '../assets/payments/maybank.png?inline'
+import rhb from '../assets/payments/rhb.png?inline'
+import duitnow from '../assets/payments/duitnow.png?inline'
+import tng from '../assets/payments/tng.png?inline'
+
+const PAYMENT_LOGO_DATA: Record<PaymentLogoKey, string> = { cimb, maybank, rhb, duitnow, tng }
+
+/** Text children with **bold** runs set in Helvetica-Bold. */
+function rich(text: string) {
+  return boldSegments(text).map((seg, i) =>
+    seg.bold ? (
+      <Text key={i} style={{ fontFamily: 'Helvetica-Bold', color: C.ink }}>
+        {seg.text}
+      </Text>
+    ) : (
+      seg.text
+    ),
+  )
+}
 
 const C = {
   ink: '#18181b',
@@ -99,7 +118,8 @@ const s = StyleSheet.create({
     color: C.faint,
   },
   footerLogo: { width: 10, height: 10, borderRadius: 2, marginHorizontal: 4 },
-  bankLogo: { height: 13, alignSelf: 'flex-start', objectFit: 'contain', marginTop: 5, marginBottom: 1 },
+  logoRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', marginTop: 5, marginBottom: 1 },
+  paymentLogo: { objectFit: 'contain', marginRight: 9, marginBottom: 3 },
 })
 
 export function InvoicePdfDocument({
@@ -116,7 +136,10 @@ export function InvoicePdfDocument({
   const receipt = mode === 'receipt'
   const paid = data.status === 'paid'
   const contact = [profile.email, profile.phone, profile.website].filter(Boolean).join('  ·  ')
-  const bank = detectBank(profile.payment_details)
+  const paymentLogos = selectedPaymentLogos(profile.payment_logos).map((l) => ({
+    src: PAYMENT_LOGO_DATA[l.key],
+    square: l.shape === 'square',
+  }))
   const docTitle = `${receipt ? 'Receipt' : 'Invoice'} ${data.number}`
 
   const meta: [string, string][] = receipt
@@ -190,8 +213,8 @@ export function InvoicePdfDocument({
             return (
             <View key={i} style={[s.row, s.td]} wrap={false}>
               <View style={s.colDesc}>
-                <Text style={{ color: C.ink }}>{title}</Text>
-                {details ? <Text style={{ color: C.muted, fontSize: 8 }}>{details}</Text> : null}
+                <Text style={{ color: C.ink }}>{rich(title)}</Text>
+                {details ? <Text style={{ color: C.muted, fontSize: 8 }}>{rich(details)}</Text> : null}
               </View>
               <Text style={s.colQty}>{String(Number(item.quantity) || 0)}</Text>
               <Text style={s.colRate}>{money(Number(item.unit_price) || 0)}</Text>
@@ -232,12 +255,8 @@ export function InvoicePdfDocument({
 
         <View style={s.blocks}>
           {data.notes ? <PdfBlock title="Notes" body={data.notes} /> : null}
-          {!receipt && !paid && profile.payment_details ? (
-            <PdfBlock
-              title="Payment instructions"
-              body={profile.payment_details}
-              logo={bank ? BANK_LOGOS[bank.key] : undefined}
-            />
+          {!receipt && !paid && (profile.payment_details || paymentLogos.length > 0) ? (
+            <PdfBlock title="Payment instructions" body={profile.payment_details ?? ''} logos={paymentLogos} />
           ) : null}
           {data.terms ? <PdfBlock title="Terms" body={data.terms} /> : null}
         </View>
@@ -265,12 +284,26 @@ function TotalLine({ label, value }: { label: string; value: string }) {
   )
 }
 
-function PdfBlock({ title, body, logo }: { title: string; body: string; logo?: string }) {
+function PdfBlock({
+  title,
+  body,
+  logos = [],
+}: {
+  title: string
+  body: string
+  logos?: { src: string; square: boolean }[]
+}) {
   return (
     <View style={s.block} wrap={false}>
       <Text style={s.label}>{title}</Text>
-      {logo ? <Image src={logo} style={s.bankLogo} /> : null}
-      <Text style={{ marginTop: 3, color: C.body }}>{body}</Text>
+      {logos.length > 0 ? (
+        <View style={s.logoRow}>
+          {logos.map((l, i) => (
+            <Image key={i} src={l.src} style={[s.paymentLogo, { height: l.square ? 20 : 14 }]} />
+          ))}
+        </View>
+      ) : null}
+      {body ? <Text style={{ marginTop: 3, color: C.body }}>{rich(body)}</Text> : null}
     </View>
   )
 }

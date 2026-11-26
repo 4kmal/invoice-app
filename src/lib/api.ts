@@ -1,0 +1,199 @@
+import { supabase } from './supabase'
+import { guessCurrency, todayISO, addDaysISO, daysBetween } from './format'
+import type {
+  BusinessProfile,
+  Client,
+  ClientInput,
+  DocData,
+  InvoiceDraft,
+  InvoiceSummary,
+  InvoiceWithItems,
+  LineItem,
+} from './types'
+
+type DbError = { message: string; code?: string; details?: string | null } | null
+
+function check(error: DbError): void {
+  if (!error) return
+  if (error.code === '23505' && /number/.test(`${error.message} ${error.details ?? ''}`)) {
+    throw new Error('That invoice number is already used. Pick another or leave it blank to auto-number.')
+  }
+  if (error.code === '42P01' || /relation .* does not exist|Could not find the table/i.test(error.message)) {
+    throw new Error('Database tables are missing. Run supabase/schema.sql in your Supabase SQL editor.')
+  }
+  throw new Error(error.message)
+}
+
+// ---------------------------------------------------------------------------
+// Business profile
+// ---------------------------------------------------------------------------
+
+export async function fetchProfile(userId: string): Promise<BusinessProfile> {
+  const first = await supabase.from('business_profiles').select('*').eq('user_id', userId).maybeSingle()
+  check(first.error)
+  if (first.data) return first.data as BusinessProfile
+
+  const created = await supabase
+    .from('business_profiles')
+    .upsert({ user_id: userId, default_currency: guessCurrency() }, { onConflict: 'user_id', ignoreDuplicates: true })
+  check(created.error)
+
+  const again = await supabase.from('business_profiles').select('*').eq('user_id', userId).single()
+  check(again.error)
+  return again.data as BusinessProfile
+}
+
+export async function updateProfile(
+  userId: string,
+  patch: Partial<Omit<BusinessProfile, 'user_id'>>,
+): Promise<BusinessProfile> {
+  const { data, error } = await supabase
+    .from('business_profiles')
+    .update(patch)
+    .eq('user_id', userId)
+    .select('*')
+    .single()
+  check(error)
+  return data as BusinessProfile
+}
+
+// ---------------------------------------------------------------------------
+// Clients
+// ---------------------------------------------------------------------------
+
+export async function listClients(): Promise<Client[]> {
+  const { data, error } = await supabase.from('clients').select('*').order('name')
+  check(error)
+  return (data ?? []) as Client[]
+}
+
+export async function saveClient(input: ClientInput): Promise<Client> {
+  const payload = {
+    name: input.name.trim(),
+    company: input.company?.trim() || null,
+    email: input.email?.trim() || null,
+    phone: input.phone?.trim() || null,
+    address: input.address?.trim() || null,
+    notes: input.notes?.trim() || null,
+  }
+  const query = input.id
+    ? supabase.from('clients').update(payload).eq('id', input.id)
+    : supabase.from('clients').insert(payload)
+  const { data, error } = await query.select('*').single()
+  check(error)
+  return data as Client
+}
+
+export async function deleteClient(id: string): Promise<void> {
+  const { error } = await supabase.from('clients').delete().eq('id', id)
+  check(error)
+}
+
+// ---------------------------------------------------------------------------
+// Invoices
+// ---------------------------------------------------------------------------
+
+const SUMMARY_COLUMNS =
+  'id, number, status, issue_date, due_date, currency, total, client_id, client_name, client_company, paid_at, created_at'
+
+export async function listInvoices(): Promise<InvoiceSummary[]> {
+  const { data, error } = await supabase
+    .from('invoices')
+    .select(SUMMARY_COLUMNS)
+    .order('issue_date', { ascending: false })
+    .order('created_at', { ascending: false })
+  check(error)
+  return (data ?? []) as InvoiceSummary[]
+}
+
+export async function getInvoice(id: string): Promise<InvoiceWithItems> {
+  const { data, error } = await supabase
+    .from('invoices')
+    .select('*, invoice_items(*)')
+    .eq('id', id)
+    .order('position', { referencedTable: 'invoice_items' })
+    .maybeSingle()
+  check(error)
+  if (!data) throw new Error('Invoice not found.')
+  return data as InvoiceWithItems
+}
+
+export async function saveInvoice(draft: InvoiceDraft, items: LineItem[]): Promise<string> {
+  const { data, error } = await supabase.rpc('save_invoice', {
+    p_invoice: draft,
+    p_items: items.map(({ description, quantity, unit_price }) => ({ description, quantity, unit_price })),
+  })
+  check(error)
+  return data as string
+}
+
+export async function updateInvoice(
+  id: string,
+  patch: Partial<Pick<InvoiceDraft, 'status' | 'paid_at' | 'payment_method' | 'payment_reference'>>,
+): Promise<void> {
+  const { error } = await supabase.from('invoices').update(patch).eq('id', id)
+  check(error)
+}
+
+export async function deleteInvoice(id: string): Promise<void> {
+  const { error } = await supabase.from('invoices').delete().eq('id', id)
+  check(error)
+}
+
+/** Copy an invoice as a new draft dated today, keeping the same payment window. */
+export async function duplicateInvoice(inv: InvoiceWithItems): Promise<string> {
+  const today = todayISO()
+  const termDays = inv.due_date ? daysBetween(inv.issue_date, inv.due_date) : null
+  const { id: _id, ...copy } = draftFromInvoice(inv)
+  return saveInvoice(
+    {
+      ...copy,
+      number: '',
+      status: 'draft',
+      issue_date: today,
+      due_date: termDays === null ? null : addDaysISO(today, termDays),
+      paid_at: null,
+      payment_method: null,
+      payment_reference: null,
+    },
+    inv.invoice_items,
+  )
+}
+
+export function draftFromInvoice(inv: InvoiceWithItems): InvoiceDraft {
+  return {
+    id: inv.id,
+    client_id: inv.client_id,
+    client_name: inv.client_name,
+    client_company: inv.client_company,
+    client_email: inv.client_email,
+    client_phone: inv.client_phone ?? null,
+    client_address: inv.client_address,
+    number: inv.number,
+    status: inv.status,
+    issue_date: inv.issue_date,
+    due_date: inv.due_date,
+    currency: inv.currency,
+    tax_label: inv.tax_label,
+    tax_rate: Number(inv.tax_rate),
+    discount_type: inv.discount_type,
+    discount_value: Number(inv.discount_value),
+    notes: inv.notes,
+    terms: inv.terms,
+    paid_at: inv.paid_at,
+    payment_method: inv.payment_method,
+    payment_reference: inv.payment_reference,
+  }
+}
+
+export function docDataFromInvoice(inv: InvoiceWithItems): DocData {
+  const { id: _id, client_id: _client, ...rest } = draftFromInvoice(inv)
+  return {
+    ...rest,
+    items: inv.invoice_items.map((i) => ({
+      description: i.description,
+      quantity: Number(i.quantity),
+      unit_price: Number(i.unit_price),
+    })),
+  }
+}

@@ -1,0 +1,52 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  @apply bg-zinc-50 text-zinc-900 antialiased;
+}
+
+input[type="date"] {
+  min-height: 2.25rem;
+}
+
+/* Printing an invoice: only the paper is printed, edge to edge on A4. */
+@media print {
+  @page {
+    size: A4;
+    margin: 0;
+  }
+
+  html,
+  body {
+    background: #fff !important;
+  }
+
+  * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .paper-outer {
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .paper-inner {
+    width: 100% !important;
+    transform: none !important;
+    box-shadow: none !important;
+    --tw-ring-shadow: 0 0 #0000 !important;
+  }
+
+  .invoice-doc {
+    min-height: 0 !important;
+    padding: 14mm 15mm !important;
+  }
+}

@@ -1,0 +1,310 @@
+-- Invoice App schema for Supabase (Postgres).
+-- Safe to re-run: uses IF NOT EXISTS / CREATE OR REPLACE / DROP POLICY IF EXISTS.
+-- Every row belongs to one auth user; Row Level Security limits each user to
+-- their own data, so the browser can talk to the database directly with the
+-- publishable key.
+
+-- ---------------------------------------------------------------------------
+-- Tables
+-- ---------------------------------------------------------------------------
+
+create table if not exists public.business_profiles (
+  user_id             uuid primary key default auth.uid() references auth.users (id) on delete cascade,
+  business_name       text check (char_length(business_name) <= 200),
+  email               text check (char_length(email) <= 200),
+  phone               text check (char_length(phone) <= 60),
+  website             text check (char_length(website) <= 200),
+  address             text check (char_length(address) <= 1000),
+  tax_id              text check (char_length(tax_id) <= 100),
+  -- Logo is stored as a small, client-side-resized data URL (keeps free-tier
+  -- storage simple; capped at ~200 KB).
+  logo_data           text check (octet_length(logo_data) <= 200000),
+  payment_details     text check (char_length(payment_details) <= 2000),
+  default_currency    text not null default 'USD' check (char_length(default_currency) = 3),
+  default_tax_label   text not null default 'Tax' check (char_length(default_tax_label) <= 40),
+  default_tax_rate    numeric(5, 2) not null default 0 check (default_tax_rate between 0 and 100),
+  default_due_days    integer not null default 14 check (default_due_days between 0 and 365),
+  default_notes       text check (char_length(default_notes) <= 2000),
+  default_terms       text check (char_length(default_terms) <= 2000),
+  invoice_prefix      text not null default 'INV-' check (char_length(invoice_prefix) <= 20),
+  next_invoice_number integer not null default 1 check (next_invoice_number >= 1),
+  created_at          timestamptz not null default now(),
+  updated_at          timestamptz not null default now()
+);
+
+create table if not exists public.clients (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  name        text not null check (char_length(name) between 1 and 200),
+  company     text check (char_length(company) <= 200),
+  email       text check (char_length(email) <= 200),
+  phone       text check (char_length(phone) <= 60),
+  address     text check (char_length(address) <= 1000),
+  notes       text check (char_length(notes) <= 2000),
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+create index if not exists clients_user_id_idx on public.clients (user_id, name);
+
+create table if not exists public.invoices (
+  id                uuid primary key default gen_random_uuid(),
+  user_id           uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  client_id         uuid references public.clients (id) on delete set null,
+  -- Snapshot of the client at the time of invoicing, so editing or deleting a
+  -- client never rewrites old invoices.
+  client_name       text check (char_length(client_name) <= 200),
+  client_company    text check (char_length(client_company) <= 200),
+  client_email      text check (char_length(client_email) <= 200),
+  client_phone      text check (char_length(client_phone) <= 60),
+  client_address    text check (char_length(client_address) <= 1000),
+  number            text not null check (char_length(number) between 1 and 40),
+  status            text not null default 'draft' check (status in ('draft', 'unpaid', 'paid')),
+  issue_date        date not null default current_date,
+  due_date          date,
+  currency          text not null default 'USD' check (char_length(currency) = 3),
+  tax_label         text not null default 'Tax' check (char_length(tax_label) <= 40),
+  tax_rate          numeric(5, 2) not null default 0 check (tax_rate between 0 and 100),
+  discount_type     text not null default 'percent' check (discount_type in ('percent', 'amount')),
+  discount_value    numeric(12, 2) not null default 0 check (discount_value >= 0),
+  notes             text check (char_length(notes) <= 2000),
+  terms             text check (char_length(terms) <= 2000),
+  paid_at           date,
+  payment_method    text check (char_length(payment_method) <= 60),
+  payment_reference text check (char_length(payment_reference) <= 120),
+  subtotal          numeric(12, 2) not null default 0,
+  total             numeric(12, 2) not null default 0,
+  created_at        timestamptz not null default now(),
+  updated_at        timestamptz not null default now(),
+  unique (user_id, number)
+);
+-- Columns added after the first release (no-ops on fresh installs).
+alter table public.invoices add column if not exists client_phone text check (char_length(client_phone) <= 60);
+
+create index if not exists invoices_user_issue_idx on public.invoices (user_id, issue_date desc);
+create index if not exists invoices_client_idx on public.invoices (client_id);
+
+create table if not exists public.invoice_items (
+  id          uuid primary key default gen_random_uuid(),
+  invoice_id  uuid not null references public.invoices (id) on delete cascade,
+  user_id     uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  position    integer not null default 0,
+  description text not null check (char_length(description) between 1 and 1000),
+  quantity    numeric(12, 2) not null default 1,
+  unit_price  numeric(12, 2) not null default 0
+);
+create index if not exists invoice_items_invoice_idx on public.invoice_items (invoice_id, position);
+
+-- ---------------------------------------------------------------------------
+-- updated_at trigger
+-- ---------------------------------------------------------------------------
+
+create or replace function public.touch_updated_at()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  new.updated_at := now();
+  return new;
+end $$;
+
+drop trigger if exists business_profiles_touch on public.business_profiles;
+create trigger business_profiles_touch before update on public.business_profiles
+  for each row execute function public.touch_updated_at();
+
+drop trigger if exists clients_touch on public.clients;
+create trigger clients_touch before update on public.clients
+  for each row execute function public.touch_updated_at();
+
+drop trigger if exists invoices_touch on public.invoices;
+create trigger invoices_touch before update on public.invoices
+  for each row execute function public.touch_updated_at();
+
+-- ---------------------------------------------------------------------------
+-- Automatic invoice numbers: leave `number` blank and the next one from the
+-- user's business profile (prefix + zero-padded counter) is assigned.
+-- ---------------------------------------------------------------------------
+
+create or replace function public.assign_invoice_number()
+returns trigger language plpgsql security invoker set search_path = '' as $$
+declare
+  v_prefix text;
+  v_next   integer;
+begin
+  if new.number is null or btrim(new.number) = '' then
+    insert into public.business_profiles (user_id) values (new.user_id)
+      on conflict (user_id) do nothing;
+    loop
+      update public.business_profiles
+         set next_invoice_number = next_invoice_number + 1
+       where user_id = new.user_id
+      returning invoice_prefix, next_invoice_number - 1 into v_prefix, v_next;
+      if v_next is null then
+        raise exception 'Business profile not found';
+      end if;
+      new.number := v_prefix || lpad(v_next::text, 4, '0');
+      exit when not exists (
+        select 1 from public.invoices i
+         where i.user_id = new.user_id and i.number = new.number
+      );
+    end loop;
+  else
+    new.number := btrim(new.number);
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists invoices_assign_number on public.invoices;
+create trigger invoices_assign_number before insert on public.invoices
+  for each row execute function public.assign_invoice_number();
+
+-- ---------------------------------------------------------------------------
+-- save_invoice: insert or update an invoice and replace its line items in one
+-- transaction, then recompute stored totals. Runs as the calling user, so RLS
+-- still applies to every statement.
+-- ---------------------------------------------------------------------------
+
+create or replace function public.save_invoice(p_invoice jsonb, p_items jsonb)
+returns uuid language plpgsql security invoker set search_path = '' as $$
+declare
+  v_id       uuid := nullif(p_invoice ->> 'id', '')::uuid;
+  v_sub      numeric(12, 2);
+  v_disc     numeric(12, 2);
+  v_tax      numeric(12, 2);
+  v_inv      public.invoices;
+begin
+  if jsonb_typeof(p_items) is distinct from 'array' or jsonb_array_length(p_items) = 0 then
+    raise exception 'An invoice needs at least one line item';
+  end if;
+
+  if v_id is null then
+    insert into public.invoices (
+      client_id, client_name, client_company, client_email, client_phone, client_address,
+      number, status, issue_date, due_date, currency, tax_label, tax_rate,
+      discount_type, discount_value, notes, terms,
+      paid_at, payment_method, payment_reference
+    ) values (
+      nullif(p_invoice ->> 'client_id', '')::uuid,
+      p_invoice ->> 'client_name', p_invoice ->> 'client_company',
+      p_invoice ->> 'client_email', p_invoice ->> 'client_phone', p_invoice ->> 'client_address',
+      coalesce(p_invoice ->> 'number', ''),
+      coalesce(p_invoice ->> 'status', 'draft'),
+      coalesce(nullif(p_invoice ->> 'issue_date', '')::date, current_date),
+      nullif(p_invoice ->> 'due_date', '')::date,
+      coalesce(p_invoice ->> 'currency', 'USD'),
+      coalesce(p_invoice ->> 'tax_label', 'Tax'),
+      coalesce(nullif(p_invoice ->> 'tax_rate', '')::numeric, 0),
+      coalesce(p_invoice ->> 'discount_type', 'percent'),
+      coalesce(nullif(p_invoice ->> 'discount_value', '')::numeric, 0),
+      p_invoice ->> 'notes', p_invoice ->> 'terms',
+      nullif(p_invoice ->> 'paid_at', '')::date,
+      p_invoice ->> 'payment_method', p_invoice ->> 'payment_reference'
+    ) returning id into v_id;
+  else
+    update public.invoices set
+      client_id         = nullif(p_invoice ->> 'client_id', '')::uuid,
+      client_name       = p_invoice ->> 'client_name',
+      client_company    = p_invoice ->> 'client_company',
+      client_email      = p_invoice ->> 'client_email',
+      client_phone      = p_invoice ->> 'client_phone',
+      client_address    = p_invoice ->> 'client_address',
+      number            = coalesce(nullif(btrim(p_invoice ->> 'number'), ''), number),
+      status            = coalesce(p_invoice ->> 'status', status),
+      issue_date        = coalesce(nullif(p_invoice ->> 'issue_date', '')::date, issue_date),
+      due_date          = nullif(p_invoice ->> 'due_date', '')::date,
+      currency          = coalesce(p_invoice ->> 'currency', currency),
+      tax_label         = coalesce(p_invoice ->> 'tax_label', tax_label),
+      tax_rate          = coalesce(nullif(p_invoice ->> 'tax_rate', '')::numeric, 0),
+      discount_type     = coalesce(p_invoice ->> 'discount_type', discount_type),
+      discount_value    = coalesce(nullif(p_invoice ->> 'discount_value', '')::numeric, 0),
+      notes             = p_invoice ->> 'notes',
+      terms             = p_invoice ->> 'terms',
+      paid_at           = nullif(p_invoice ->> 'paid_at', '')::date,
+      payment_method    = p_invoice ->> 'payment_method',
+      payment_reference = p_invoice ->> 'payment_reference'
+    where id = v_id
+    returning id into v_id;
+
+    if v_id is null then
+      raise exception 'Invoice not found';
+    end if;
+
+    delete from public.invoice_items where invoice_id = v_id;
+  end if;
+
+  insert into public.invoice_items (invoice_id, position, description, quantity, unit_price)
+  select v_id,
+         (t.ord - 1)::integer,
+         btrim(t.x ->> 'description'),
+         coalesce(nullif(t.x ->> 'quantity', '')::numeric, 1),
+         coalesce(nullif(t.x ->> 'unit_price', '')::numeric, 0)
+    from jsonb_array_elements(p_items) with ordinality as t(x, ord);
+
+  -- Totals: same formula as src/lib/totals.ts
+  select coalesce(sum(round(quantity * unit_price, 2)), 0) into v_sub
+    from public.invoice_items where invoice_id = v_id;
+  select * into v_inv from public.invoices where id = v_id;
+
+  if v_inv.discount_type = 'percent' then
+    v_disc := round(v_sub * least(v_inv.discount_value, 100) / 100, 2);
+  else
+    v_disc := v_inv.discount_value;
+  end if;
+  v_disc := least(greatest(v_disc, 0), greatest(v_sub, 0));
+  v_tax  := round((v_sub - v_disc) * v_inv.tax_rate / 100, 2);
+
+  update public.invoices
+     set subtotal = v_sub, total = v_sub - v_disc + v_tax
+   where id = v_id;
+
+  return v_id;
+end $$;
+
+revoke all on function public.save_invoice(jsonb, jsonb) from public, anon;
+grant execute on function public.save_invoice(jsonb, jsonb) to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- Row Level Security
+-- ---------------------------------------------------------------------------
+
+alter table public.business_profiles enable row level security;
+alter table public.clients           enable row level security;
+alter table public.invoices          enable row level security;
+alter table public.invoice_items     enable row level security;
+
+revoke all on public.business_profiles, public.clients, public.invoices, public.invoice_items from anon;
+grant select, insert, update, delete
+  on public.business_profiles, public.clients, public.invoices, public.invoice_items
+  to authenticated;
+
+drop policy if exists "own profile" on public.business_profiles;
+create policy "own profile" on public.business_profiles
+  for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
+
+drop policy if exists "own clients" on public.clients;
+create policy "own clients" on public.clients
+  for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
+
+drop policy if exists "own invoices" on public.invoices;
+create policy "own invoices" on public.invoices
+  for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (
+    user_id = (select auth.uid())
+    and (
+      client_id is null
+      or exists (select 1 from public.clients c
+                  where c.id = client_id and c.user_id = (select auth.uid()))
+    )
+  );
+
+drop policy if exists "own invoice items" on public.invoice_items;
+create policy "own invoice items" on public.invoice_items
+  for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (
+    user_id = (select auth.uid())
+    and exists (select 1 from public.invoices i
+                 where i.id = invoice_id and i.user_id = (select auth.uid()))
+  );

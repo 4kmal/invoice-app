@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import {
-  ArrowLeft, CheckCircle2, Copy, Download, Mail, Pencil, Printer, RotateCcw, Send, Trash2,
+  ArrowLeft, CheckCircle2, Copy, Download, Mail, Pencil, Printer, Repeat, RotateCcw, Send, Trash2,
 } from 'lucide-react'
 import { deleteInvoice, docDataFromInvoice, duplicateInvoice, getInvoice, updateInvoice } from '../lib/api'
 import { displayStatus, dueLabel, formatMoney, todayISO } from '../lib/format'
@@ -12,6 +12,9 @@ import type { DocMode, InvoiceWithItems } from '../lib/types'
 import { useLoadedProfile } from '../context/ProfileProvider'
 import { useToast } from '../context/ToastProvider'
 import { InvoiceDocument, PaperPreview } from '../components/InvoiceDocument'
+import { RecurringEditor } from '../components/RecurringEditor'
+import { templateFromInvoice } from '../lib/recurring'
+import type { RecurringInput } from '../lib/types'
 import {
   Button, buttonClass, ConfirmDialog, cx, ErrorBox, Field, inputClass, Modal, PageLoader, StatusBadge,
 } from '../components/ui'
@@ -27,6 +30,7 @@ export default function InvoiceView({ id }: { id: string }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [payOpen, setPayOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
+  const [recurringDraft, setRecurringDraft] = useState<RecurringInput | null>(null)
 
   // Paid invoices open as receipts.
   useEffect(() => {
@@ -94,6 +98,11 @@ export default function InvoiceView({ id }: { id: string }) {
             <div className="flex flex-wrap items-center gap-3">
               <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">{inv.number}</h1>
               <StatusBadge status={status} />
+              {inv.recurring_id && (
+                <Link to="/recurring" className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 ring-1 ring-indigo-600/20 ring-inset hover:bg-indigo-100">
+                  <Repeat className="size-3" /> Recurring
+                </Link>
+              )}
             </div>
             <p className="mt-1 text-sm text-zinc-500">
               {inv.client_name || 'No client'} · {formatMoney(inv.total, inv.currency)} · {dueLabel(inv)}
@@ -137,6 +146,12 @@ export default function InvoiceView({ id }: { id: string }) {
               }>
               <Copy className="size-4" /> Duplicate
             </Button>
+            {!inv.recurring_id && (
+              <Button variant="secondary" title="Create this invoice automatically every month"
+                onClick={() => setRecurringDraft(templateFromInvoice(inv, todayISO()))}>
+                <Repeat className="size-4" /> Make recurring
+              </Button>
+            )}
             <Button variant="ghost" className="text-red-600 hover:bg-red-50 hover:text-red-700" onClick={() => setDeleteOpen(true)}>
               <Trash2 className="size-4" /> Delete
             </Button>
@@ -188,6 +203,16 @@ export default function InvoiceView({ id }: { id: string }) {
           })
         }
         saving={busy === 'status'}
+      />
+
+      <RecurringEditor
+        open={!!recurringDraft}
+        initial={recurringDraft}
+        onClose={() => setRecurringDraft(null)}
+        onSaved={() => {
+          setRecurringDraft(null)
+          navigate('/recurring')
+        }}
       />
 
       <ConfirmDialog

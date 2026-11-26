@@ -1,5 +1,5 @@
 import { Link } from 'react-router'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, Repeat } from 'lucide-react'
 import { displayStatus, dueLabel, formatDate, formatMoney } from '../lib/format'
 import type { InvoiceSummary } from '../lib/types'
 import { StatusBadge, cx } from './ui'
@@ -22,8 +22,9 @@ export function InvoiceRows({ invoices, compact }: { invoices: InvoiceSummary[];
           {invoices.map((inv) => (
             <tr key={inv.id} className="group relative hover:bg-zinc-50">
               <td className="py-3 pr-4 pl-5 font-medium text-zinc-900">
-                <Link to={`/invoices/${inv.id}`} className="after:absolute after:inset-0">
+                <Link to={`/invoices/${inv.id}`} className="inline-flex items-center gap-1.5 after:absolute after:inset-0">
                   {inv.number}
+                  {inv.recurring_id && <Repeat className="size-3.5 text-zinc-400" aria-label="Created by a recurring schedule" />}
                 </Link>
               </td>
               <td className="max-w-[16rem] py-3 pr-4">
@@ -54,8 +55,9 @@ export function InvoiceRows({ invoices, compact }: { invoices: InvoiceSummary[];
                   <p className="truncate font-medium text-zinc-900">{inv.client_name || 'No client'}</p>
                   <StatusBadge status={displayStatus(inv)} />
                 </div>
-                <p className="mt-0.5 truncate text-xs text-zinc-500">
-                  {inv.number} · {dueLabel(inv)}
+                <p className="mt-0.5 flex items-center gap-1 truncate text-xs text-zinc-500">
+                  {inv.number}
+                  {inv.recurring_id && <Repeat className="size-3 shrink-0" aria-label="Recurring" />}· {dueLabel(inv)}
                 </p>
               </div>
               <p className="font-medium whitespace-nowrap text-zinc-900 tabular-nums">

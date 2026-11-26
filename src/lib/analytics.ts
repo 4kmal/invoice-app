@@ -345,7 +345,8 @@ export function clientHealth(clients: Pick<Client, 'id'>[], invoices: Inv[], tod
     const mine = invoices.filter((i) => i.client_id === c.id)
     const sent = mine.filter((i) => i.status !== 'draft')
     const inCur = sent.filter((i) => i.currency === currency)
-    const lastInvoiced = sent.reduce<string | null>((m, i) => (!m || i.issue_date > m ? i.issue_date : m), null)
+    // Invoices dated in the future (e.g. next month's retainer) don't count as "last invoiced".
+    const lastInvoiced = sent.reduce<string | null>((m, i) => (i.issue_date <= today && (!m || i.issue_date > m) ? i.issue_date : m), null)
     const b = behaviour.get(c.id)
     out.set(c.id, {
       lifetimeReceived: round2(inCur.filter((i) => i.status === 'paid').reduce((s, i) => s + Number(i.total), 0)),

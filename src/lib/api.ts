@@ -10,12 +10,17 @@ import type {
   InvoiceSummary,
   InvoiceWithItems,
   LineItem,
+  RecurringInput,
+  RecurringTemplate,
 } from './types'
 
 type DbError = { message: string; code?: string; details?: string | null } | null
 
 function check(error: DbError): void {
   if (!error) return
+  if (error.code === '23505' && /recurring/.test(`${error.message} ${error.details ?? ''}`)) {
+    throw new Error("That month's invoice already exists for this recurring schedule.")
+  }
   if (error.code === '23505' && /number/.test(`${error.message} ${error.details ?? ''}`)) {
     throw new Error('That invoice number is already used. Pick another or leave it blank to auto-number.')
   }
@@ -102,7 +107,7 @@ export async function deleteClient(id: string): Promise<void> {
 // ---------------------------------------------------------------------------
 
 const SUMMARY_COLUMNS =
-  'id, number, status, issue_date, due_date, currency, total, client_id, client_name, client_company, paid_at, created_at'
+  'id, number, status, issue_date, due_date, currency, total, client_id, client_name, client_company, paid_at, created_at, recurring_id'
 
 export async function listInvoices(): Promise<InvoiceSummary[]> {
   const { data, error } = await supabase
@@ -165,6 +170,56 @@ export async function updateInvoice(
 export async function deleteInvoice(id: string): Promise<void> {
   const { error } = await supabase.from('invoices').delete().eq('id', id)
   check(error)
+}
+
+// ---------------------------------------------------------------------------
+// Recurring invoices
+// ---------------------------------------------------------------------------
+
+export async function listRecurring(): Promise<RecurringTemplate[]> {
+  const { data, error } = await supabase.from('recurring_invoices').select('*').order('next_run_date')
+  check(error)
+  return (data ?? []) as RecurringTemplate[]
+}
+
+export async function saveRecurring(input: RecurringInput): Promise<RecurringTemplate> {
+  const { id, ...rest } = input
+  const payload = {
+    ...rest,
+    name: rest.name?.trim() || null,
+    client_name: rest.client_name.trim(),
+    client_company: rest.client_company?.trim() || null,
+    client_email: rest.client_email?.trim() || null,
+    client_phone: rest.client_phone?.trim() || null,
+    client_address: rest.client_address?.trim() || null,
+    notes: rest.notes?.trim() || null,
+    terms: rest.terms?.trim() || null,
+    items: rest.items.map((i) => ({ description: i.description.trim(), quantity: Number(i.quantity), unit_price: Number(i.unit_price) })),
+  }
+  const query = id
+    ? supabase.from('recurring_invoices').update(payload).eq('id', id)
+    : supabase.from('recurring_invoices').insert(payload)
+  const { data, error } = await query.select('*').single()
+  check(error)
+  return data as RecurringTemplate
+}
+
+export async function updateRecurring(id: string, patch: Partial<Pick<RecurringTemplate, 'active' | 'next_run_date'>>) {
+  const { data, error } = await supabase.from('recurring_invoices').update(patch).eq('id', id).select('*').single()
+  check(error)
+  return data as RecurringTemplate
+}
+
+export async function deleteRecurring(id: string): Promise<void> {
+  const { error } = await supabase.from('recurring_invoices').delete().eq('id', id)
+  check(error)
+}
+
+/** Creates the template's next invoice right away; returns the new invoice id. */
+export async function runRecurringNow(id: string): Promise<string> {
+  const { data, error } = await supabase.rpc('run_recurring_now', { p_template_id: id })
+  check(error)
+  return data as string
 }
 
 /** Copy an invoice as a new draft dated today, keeping the same payment window. */

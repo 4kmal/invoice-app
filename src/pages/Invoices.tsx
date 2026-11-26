@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { Download, FilePlus2, FileText, Search, X } from 'lucide-react'
+import { Download, FilePlus2, FileText, Repeat, Search, X } from 'lucide-react'
 import { listInvoices, listInvoicesForExport } from '../lib/api'
 import { downloadCsv } from '../lib/csv'
 import { displayStatus, todayISO } from '../lib/format'
@@ -99,6 +99,9 @@ export default function Invoices() {
         description="Every invoice and receipt you've created."
         actions={
           <>
+            <Link to="/recurring" className={buttonClass('secondary')} title="Invoices that create themselves every month">
+              <Repeat className="size-4" /> Recurring
+            </Link>
             <Button
               variant="secondary"
               loading={exporting}

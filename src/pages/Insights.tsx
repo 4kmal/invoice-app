@@ -4,7 +4,7 @@ import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Toolt
 import {
   Calculator, ChartColumn, CircleAlert, CircleCheck, Clock, OctagonAlert, Settings as SettingsIcon, Table2, TriangleAlert,
 } from 'lucide-react'
-import { listInvoices } from '../lib/api'
+import { listInvoices, listRecurring } from '../lib/api'
 import {
   agingBuckets, averageInvoice, cashForecast, clientShares, currenciesUsed, monthlySeries, paymentBehaviour, rateHelper,
   type AgingKey, type MonthPoint,
@@ -12,7 +12,8 @@ import {
 import { formatDate, formatMoney, formatMoneyCompact, formatMoneyWhole, todayISO } from '../lib/format'
 import { useAsync } from '../lib/useAsync'
 import { VIZ } from '../lib/viz'
-import type { BusinessProfile, InvoiceSummary } from '../lib/types'
+import type { BusinessProfile, InvoiceSummary, RecurringTemplate } from '../lib/types'
+import { projectedRuns } from '../lib/recurring'
 import { useLoadedProfile } from '../context/ProfileProvider'
 import { Card, cx, ErrorBox, Field, inputClass, PageHeader, PageLoader } from '../components/ui'
 
@@ -20,19 +21,24 @@ const RANGES = [6, 12, 24] as const
 
 export default function Insights() {
   const profile = useLoadedProfile()
-  const { data, error, loading, reload } = useAsync(listInvoices, [])
+  const { data, error, loading, reload } = useAsync(
+    () => Promise.all([listInvoices(), listRecurring()]).then(([invoices, templates]) => ({ invoices, templates })),
+    [],
+  )
   if (loading && !data) return <PageLoader />
   if (error) return <ErrorBox message={error} onRetry={reload} />
-  return <InsightsView invoices={data ?? []} profile={profile} />
+  return <InsightsView invoices={data?.invoices ?? []} templates={data?.templates ?? []} profile={profile} />
 }
 
 /** The whole Insights page for a given set of invoices (pure: no fetching). */
 export function InsightsView({
   invoices,
+  templates = [],
   profile,
   today = todayISO(),
 }: {
   invoices: InvoiceSummary[]
+  templates?: RecurringTemplate[]
   profile: Pick<BusinessProfile, 'default_currency' | 'monthly_goal' | 'billable_hours'>
   today?: string
 }) {
@@ -55,7 +61,14 @@ export function InsightsView({
       shares: clientShares(invoices, from, today, currency),
       behaviour,
       aging: agingBuckets(invoices, today, currency),
-      forecast: cashForecast(invoices, today, currency, behaviour),
+      // Not-yet-created recurring invoices count towards the forecast too.
+      forecast: cashForecast(
+        invoices,
+        today,
+        currency,
+        behaviour,
+        projectedRuns(templates, today).filter((p) => p.currency === currency),
+      ),
       received: series.reduce((s, p) => s + p.received, 0),
       invoiced: series.reduce((s, p) => s + p.invoiced, 0),
       avgDaysToPay: paid.length
@@ -63,7 +76,7 @@ export function InsightsView({
         : null,
       avgInvoice: averageInvoice(invoices, today, currency),
     }
-  }, [invoices, today, months, currency])
+  }, [invoices, templates, today, months, currency])
 
   const money = (n: number) => formatMoneyWhole(n, currency)
   const outstanding = m.aging.reduce((s, b) => s + b.amount, 0)

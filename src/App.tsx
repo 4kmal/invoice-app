@@ -12,6 +12,7 @@ import InvoiceEditor from './pages/InvoiceEditor'
 import InvoiceView from './pages/InvoiceView'
 import Clients from './pages/Clients'
 import Settings from './pages/Settings'
+import Recurring from './pages/Recurring'
 import { PageLoader } from './components/ui'
 
 // Charts (Recharts) load only when Insights is opened.
@@ -51,6 +52,7 @@ export default function App() {
                 <Route index element={<Dashboard />} />
                 <Route path="invoices" element={<Invoices />} />
                 <Route path="invoices/new" element={<EditorRoute />} />
+                <Route path="recurring" element={<Recurring />} />
                 <Route path="invoices/:id" element={<ViewRoute />} />
                 <Route path="invoices/:id/edit" element={<EditorRoute />} />
                 <Route

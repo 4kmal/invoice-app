@@ -108,6 +108,50 @@ create table if not exists public.invoice_items (
 );
 create index if not exists invoice_items_invoice_idx on public.invoice_items (invoice_id, position);
 
+-- Recurring invoice templates: an invoice is generated from each active template
+-- on its schedule (see run_recurring_invoices + the pg_cron job at the end).
+create table if not exists public.recurring_invoices (
+  id              uuid primary key default gen_random_uuid(),
+  user_id         uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  name            text check (char_length(name) <= 120),
+  client_id       uuid references public.clients (id) on delete set null,
+  client_name     text not null check (char_length(client_name) between 1 and 200),
+  client_company  text check (char_length(client_company) <= 200),
+  client_email    text check (char_length(client_email) <= 200),
+  client_phone    text check (char_length(client_phone) <= 60),
+  client_address  text check (char_length(client_address) <= 1000),
+  currency        text not null default 'USD' check (char_length(currency) = 3),
+  tax_label       text not null default 'Tax' check (char_length(tax_label) <= 40),
+  tax_rate        numeric(5, 2) not null default 0 check (tax_rate between 0 and 100),
+  discount_type   text not null default 'percent' check (discount_type in ('percent', 'amount')),
+  discount_value  numeric(12, 2) not null default 0 check (discount_value >= 0),
+  notes           text check (char_length(notes) <= 2000),
+  terms           text check (char_length(terms) <= 2000),
+  -- [{ "description": "...", "quantity": 1, "unit_price": 100 }, ...]
+  items           jsonb not null check (jsonb_typeof(items) = 'array' and jsonb_array_length(items) between 1 and 100),
+  -- 1–28 = that day of the month; 0 = last day of the month
+  day_of_month    integer not null default 1 check (day_of_month between 0 and 28),
+  due_mode        text not null default 'end_of_month' check (due_mode in ('end_of_month', 'days', 'on_receipt')),
+  due_days        integer not null default 14 check (due_days between 0 and 365),
+  -- true: generated invoices are marked as sent (unpaid); false: saved as drafts to review
+  auto_send       boolean not null default true,
+  next_run_date   date not null,
+  active          boolean not null default true,
+  last_run_at     timestamptz,
+  last_error      text,
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now()
+);
+create index if not exists recurring_invoices_due_idx on public.recurring_invoices (active, next_run_date);
+create index if not exists recurring_invoices_user_idx on public.recurring_invoices (user_id);
+
+alter table public.invoices
+  add column if not exists recurring_id uuid references public.recurring_invoices (id) on delete set null,
+  add column if not exists recurring_period date;
+-- A template can never produce two invoices for the same month.
+create unique index if not exists invoices_recurring_period_uq
+  on public.invoices (recurring_id, recurring_period) where recurring_id is not null;
+
 -- ---------------------------------------------------------------------------
 -- updated_at trigger
 -- ---------------------------------------------------------------------------
@@ -129,6 +173,10 @@ create trigger clients_touch before update on public.clients
 
 drop trigger if exists invoices_touch on public.invoices;
 create trigger invoices_touch before update on public.invoices
+  for each row execute function public.touch_updated_at();
+
+drop trigger if exists recurring_invoices_touch on public.recurring_invoices;
+create trigger recurring_invoices_touch before update on public.recurring_invoices
   for each row execute function public.touch_updated_at();
 
 -- ---------------------------------------------------------------------------
@@ -275,6 +323,148 @@ revoke all on function public.save_invoice(jsonb, jsonb) from public, anon;
 grant execute on function public.save_invoice(jsonb, jsonb) to authenticated;
 
 -- ---------------------------------------------------------------------------
+-- Recurring invoices
+-- ---------------------------------------------------------------------------
+
+-- The run date in p_month's month: day p_day (1–28), or the last day when p_day = 0.
+create or replace function public.recurring_run_date(p_month date, p_day integer)
+returns date language sql immutable set search_path = '' as $$
+  select case when p_day <= 0
+              then (date_trunc('month', p_month::timestamp) + interval '1 month - 1 day')::date
+              else date_trunc('month', p_month::timestamp)::date + (least(p_day, 28) - 1) end
+$$;
+
+-- The run date in the month after p_after.
+create or replace function public.recurring_next_date(p_after date, p_day integer)
+returns date language sql immutable set search_path = '' as $$
+  select public.recurring_run_date((date_trunc('month', p_after::timestamp) + interval '1 month')::date, p_day)
+$$;
+
+create or replace function public.recurring_due_date(p_issue date, p_mode text, p_days integer)
+returns date language sql immutable set search_path = '' as $$
+  select case p_mode
+           when 'end_of_month' then (date_trunc('month', p_issue::timestamp) + interval '1 month - 1 day')::date
+           when 'days' then p_issue + greatest(coalesce(p_days, 0), 0)
+           else null end
+$$;
+
+-- {month} → "December", {year} → "2026" (in descriptions, notes and terms).
+create or replace function public.recurring_fill(p_text text, p_period date)
+returns text language sql immutable set search_path = '' as $$
+  select replace(replace(p_text, '{month}', to_char(p_period, 'FMMonth')), '{year}', to_char(p_period, 'YYYY'))
+$$;
+
+-- Creates the invoice for a template's next run date and advances the schedule.
+-- Internal: called by the cron runner and by run_recurring_now (which checks ownership).
+create or replace function public.generate_recurring_invoice(p_template_id uuid)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare
+  t       public.recurring_invoices;
+  v_issue date;
+  v_items jsonb;
+  v_id    uuid;
+begin
+  select * into t from public.recurring_invoices where id = p_template_id for update;
+  if not found then
+    raise exception 'Recurring invoice not found';
+  end if;
+  v_issue := t.next_run_date;
+
+  -- Act as the template's owner so save_invoice, numbering and defaults (auth.uid()) are theirs.
+  perform set_config('request.jwt.claims', json_build_object('sub', t.user_id, 'role', 'authenticated')::text, true);
+
+  select coalesce(jsonb_agg(jsonb_set(e.x, '{description}', to_jsonb(public.recurring_fill(e.x ->> 'description', v_issue))) order by e.o), '[]'::jsonb)
+    into v_items
+    from jsonb_array_elements(t.items) with ordinality as e(x, o);
+
+  v_id := public.save_invoice(
+    jsonb_build_object(
+      'client_id', t.client_id, 'client_name', t.client_name, 'client_company', t.client_company,
+      'client_email', t.client_email, 'client_phone', t.client_phone, 'client_address', t.client_address,
+      'number', '', 'status', case when t.auto_send then 'unpaid' else 'draft' end,
+      'issue_date', v_issue, 'due_date', public.recurring_due_date(v_issue, t.due_mode, t.due_days),
+      'currency', t.currency, 'tax_label', t.tax_label, 'tax_rate', t.tax_rate,
+      'discount_type', t.discount_type, 'discount_value', t.discount_value,
+      'notes', public.recurring_fill(t.notes, v_issue), 'terms', public.recurring_fill(t.terms, v_issue)
+    ),
+    v_items
+  );
+
+  update public.invoices
+     set recurring_id = t.id, recurring_period = date_trunc('month', v_issue::timestamp)::date
+   where id = v_id;
+
+  update public.recurring_invoices
+     set next_run_date = public.recurring_next_date(v_issue, t.day_of_month), last_run_at = now(), last_error = null
+   where id = t.id;
+
+  return v_id;
+end $$;
+
+-- "Create next invoice now" button: same as the schedule, for your own template only.
+create or replace function public.run_recurring_now(p_template_id uuid)
+returns uuid language plpgsql security definer set search_path = '' as $$
+begin
+  if not exists (select 1 from public.recurring_invoices
+                  where id = p_template_id and user_id = (select auth.uid())) then
+    raise exception 'Recurring invoice not found';
+  end if;
+  return public.generate_recurring_invoice(p_template_id);
+end $$;
+
+-- Hourly job: generates every due invoice (in each owner's time zone), at most 3 catch-up
+-- periods per template per run. Errors are stored on the template instead of failing the run.
+create or replace function public.run_recurring_invoices()
+returns integer language plpgsql security definer set search_path = '' as $$
+declare
+  r       record;
+  v_today date;
+  v_made  integer := 0;
+  v_guard integer;
+begin
+  for r in
+    select t.id, coalesce(p.timezone, 'UTC') as tz
+      from public.recurring_invoices t
+      left join public.business_profiles p on p.user_id = t.user_id
+     where t.active
+  loop
+    begin
+      v_today := (now() at time zone r.tz)::date;
+    exception when others then
+      v_today := (now() at time zone 'UTC')::date;
+    end;
+
+    v_guard := 0;
+    while v_guard < 3 and exists (
+      select 1 from public.recurring_invoices where id = r.id and active and next_run_date <= v_today
+    ) loop
+      v_guard := v_guard + 1;
+      begin
+        perform public.generate_recurring_invoice(r.id);
+        v_made := v_made + 1;
+      exception
+        when unique_violation then
+          -- That month was already invoiced: skip ahead to the next one.
+          update public.recurring_invoices
+             set next_run_date = public.recurring_next_date(next_run_date, day_of_month), last_run_at = now()
+           where id = r.id;
+        when others then
+          update public.recurring_invoices
+             set last_error = left(sqlerrm, 500), last_run_at = now()
+           where id = r.id;
+          exit;
+      end;
+    end loop;
+  end loop;
+  return v_made;
+end $$;
+
+revoke all on function public.generate_recurring_invoice(uuid) from public, anon, authenticated;
+revoke all on function public.run_recurring_invoices() from public, anon, authenticated;
+revoke all on function public.run_recurring_now(uuid) from public, anon;
+grant execute on function public.run_recurring_now(uuid) to authenticated;
+
+-- ---------------------------------------------------------------------------
 -- Row Level Security
 -- ---------------------------------------------------------------------------
 
@@ -282,11 +472,25 @@ alter table public.business_profiles enable row level security;
 alter table public.clients           enable row level security;
 alter table public.invoices          enable row level security;
 alter table public.invoice_items     enable row level security;
+alter table public.recurring_invoices enable row level security;
 
-revoke all on public.business_profiles, public.clients, public.invoices, public.invoice_items from anon;
+revoke all on public.business_profiles, public.clients, public.invoices, public.invoice_items, public.recurring_invoices from anon;
 grant select, insert, update, delete
-  on public.business_profiles, public.clients, public.invoices, public.invoice_items
+  on public.business_profiles, public.clients, public.invoices, public.invoice_items, public.recurring_invoices
   to authenticated;
+
+drop policy if exists "own recurring" on public.recurring_invoices;
+create policy "own recurring" on public.recurring_invoices
+  for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (
+    user_id = (select auth.uid())
+    and (
+      client_id is null
+      or exists (select 1 from public.clients c
+                  where c.id = client_id and c.user_id = (select auth.uid()))
+    )
+  );
 
 drop policy if exists "own profile" on public.business_profiles;
 create policy "own profile" on public.business_profiles
@@ -311,6 +515,11 @@ create policy "own invoices" on public.invoices
       or exists (select 1 from public.clients c
                   where c.id = client_id and c.user_id = (select auth.uid()))
     )
+    and (
+      recurring_id is null
+      or exists (select 1 from public.recurring_invoices r
+                  where r.id = recurring_id and r.user_id = (select auth.uid()))
+    )
   );
 
 drop policy if exists "own invoice items" on public.invoice_items;
@@ -322,3 +531,12 @@ create policy "own invoice items" on public.invoice_items
     and exists (select 1 from public.invoices i
                  where i.id = invoice_id and i.user_id = (select auth.uid()))
   );
+
+-- ---------------------------------------------------------------------------
+-- Scheduled jobs (pg_cron)
+-- ---------------------------------------------------------------------------
+
+create extension if not exists pg_cron with schema pg_catalog;
+
+-- Recurring invoices: every hour at :05 (each template uses its owner's time zone).
+select cron.schedule('invoice-app-recurring', '5 * * * *', 'select public.run_recurring_invoices()');

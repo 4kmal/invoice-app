@@ -10,7 +10,7 @@ import type { BusinessProfile } from '../lib/types'
 import { useAuth } from '../context/AuthProvider'
 import { useLoadedProfile, useProfile } from '../context/ProfileProvider'
 import { useToast } from '../context/ToastProvider'
-import { Button, Card, cx, Field, inputClass, PageHeader, RichTextarea } from '../components/ui'
+import { Button, Card, cx, Field, inputClass, PageHeader, PasswordInput, RichTextarea } from '../components/ui'
 
 type Editable = Omit<BusinessProfile, 'user_id'>
 
@@ -298,7 +298,7 @@ function PasswordChange() {
     <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
       <Field label="New password" className="flex-1">
         {(id) => (
-          <input id={id} type="password" autoComplete="new-password" value={password}
+          <PasswordInput id={id} autoComplete="new-password" value={password}
             onChange={(e) => setPassword(e.target.value)} className={inputClass} />
         )}
       </Field>

@@ -1,5 +1,14 @@
-import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from 'react'
-import { Bold, Loader2, X } from 'lucide-react'
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type TextareaHTMLAttributes,
+} from 'react'
+import { Bold, Eye, EyeOff, Loader2, X } from 'lucide-react'
 import type { DisplayStatus } from '../lib/types'
 import { toggleBold } from '../lib/richtext'
 
@@ -66,6 +75,26 @@ export const inputClass = cx(
   'focus:ring-2 focus:ring-inset focus:ring-indigo-600 focus:outline-none',
   'disabled:bg-zinc-50 disabled:text-zinc-500',
 )
+
+/** Password field with a show/hide (eye) toggle. */
+export function PasswordInput({ className, ...rest }: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'>) {
+  const [visible, setVisible] = useState(false)
+  return (
+    <div className="relative">
+      <input {...rest} type={visible ? 'text' : 'password'} className={cx(className, 'pr-11')} />
+      <button
+        type="button"
+        onClick={() => setVisible((v) => !v)}
+        aria-label={visible ? 'Hide password' : 'Show password'}
+        aria-pressed={visible}
+        title={visible ? 'Hide password' : 'Show password'}
+        className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-lg text-zinc-400 hover:text-zinc-700 focus-visible:text-zinc-700 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indigo-600"
+      >
+        {visible ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+      </button>
+    </div>
+  )
+}
 
 interface RichTextareaProps extends Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'value' | 'onChange'> {
   value: string

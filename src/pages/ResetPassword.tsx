@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router'
 import { useAuth } from '../context/AuthProvider'
 import { errorMessage, supabase } from '../lib/supabase'
 import { Logo } from '../components/AppLayout'
-import { Button, buttonClass, Field, inputClass, PageLoader } from '../components/ui'
+import { Button, buttonClass, Field, inputClass, PageLoader, PasswordInput } from '../components/ui'
 import { useToast } from '../context/ToastProvider'
 
 export default function ResetPassword() {
@@ -59,13 +59,13 @@ export default function ResetPassword() {
             <form onSubmit={submit} className="mt-8 space-y-4">
               <Field label="New password" hint="At least 8 characters.">
                 {(id) => (
-                  <input id={id} type="password" autoComplete="new-password" required minLength={8}
+                  <PasswordInput id={id} autoComplete="new-password" required minLength={8}
                     value={password} onChange={(e) => setPassword(e.target.value)} className={inputClass} />
                 )}
               </Field>
               <Field label="Confirm password">
                 {(id) => (
-                  <input id={id} type="password" autoComplete="new-password" required minLength={8}
+                  <PasswordInput id={id} autoComplete="new-password" required minLength={8}
                     value={confirm} onChange={(e) => setConfirm(e.target.value)} className={inputClass} />
                 )}
               </Field>

@@ -40,6 +40,9 @@ const C = {
   paid: '#059669',
 }
 
+/** Width of the right-hand column shared by the header details, totals and payment instructions. */
+const RIGHT_COL = 210
+
 const s = StyleSheet.create({
   // Extra bottom padding keeps content clear of the fixed footer.
   page: { padding: 42, paddingBottom: 64, fontSize: 9.5, color: C.body, fontFamily: 'Helvetica', lineHeight: 1.45 },
@@ -50,10 +53,12 @@ const s = StyleSheet.create({
   label: { fontSize: 7.5, fontFamily: 'Helvetica-Bold', color: C.faint, letterSpacing: 0.8, textTransform: 'uppercase' },
   // alignSelf stops the image stretching to the column width; width then follows the aspect ratio.
   logo: { height: 48, maxWidth: 180, alignSelf: 'flex-start', marginBottom: 10, objectFit: 'contain', borderRadius: 6 },
-  title: { fontSize: 24, lineHeight: 1.2, height: 30, color: C.brand, fontFamily: 'Helvetica-Bold', textAlign: 'right' },
-  metaRow: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: 2 },
-  metaKey: { color: C.muted, width: 80, textAlign: 'right', marginRight: 10 },
-  metaVal: { fontFamily: 'Helvetica-Bold', color: C.ink, minWidth: 70, textAlign: 'right' },
+  // Header right column: fixed width so the title, labels and values share one right edge.
+  headerRight: { width: RIGHT_COL },
+  title: { fontSize: 24, lineHeight: 1.2, height: 30, color: C.brand, fontFamily: 'Helvetica-Bold', textAlign: 'right', alignSelf: 'stretch' },
+  metaRow: { flexDirection: 'row', marginTop: 2 },
+  metaKey: { flex: 1, color: C.muted, textAlign: 'right', paddingRight: 10 },
+  metaVal: { width: 74, fontFamily: 'Helvetica-Bold', color: C.ink, textAlign: 'right' },
   parties: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -74,7 +79,7 @@ const s = StyleSheet.create({
   colAmt: { width: 90, textAlign: 'right' },
   totalsRow: { flexDirection: 'row', alignItems: 'center', marginTop: 10 },
   stampArea: { flex: 1, alignItems: 'center' },
-  totals: { width: 210 },
+  totals: { width: RIGHT_COL },
   totalLine: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 2.5 },
   grand: {
     flexDirection: 'row',
@@ -87,8 +92,11 @@ const s = StyleSheet.create({
     fontFamily: 'Helvetica-Bold',
     color: C.ink,
   },
-  blocks: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 28 },
-  block: { width: '50%', paddingRight: 20, marginBottom: 14 },
+  // Notes/terms on the left; payment instructions in the totals column so their left edges match.
+  blocks: { flexDirection: 'row', marginTop: 28 },
+  blocksLeft: { flex: 1, paddingRight: 24 },
+  blocksRight: { width: RIGHT_COL },
+  block: { marginBottom: 14 },
   stamp: {
     transform: 'rotate(-12deg)',
     borderWidth: 2.5,
@@ -168,7 +176,7 @@ export function InvoicePdfDocument({
             {contact ? <Text style={s.muted}>{contact}</Text> : null}
             {profile.tax_id ? <Text style={s.muted}>{profile.tax_id}</Text> : null}
           </View>
-          <View>
+          <View style={s.headerRight}>
             <Text style={s.title}>{receipt ? 'Receipt' : 'Invoice'}</Text>
             <View style={{ marginTop: 8 }}>
               {meta.map(([k, v]) => (
@@ -254,11 +262,15 @@ export function InvoicePdfDocument({
         </View>
 
         <View style={s.blocks}>
-          {data.notes ? <PdfBlock title="Notes" body={data.notes} /> : null}
+          <View style={s.blocksLeft}>
+            {data.notes ? <PdfBlock title="Notes" body={data.notes} /> : null}
+            {data.terms ? <PdfBlock title="Terms" body={data.terms} /> : null}
+          </View>
           {!receipt && !paid && (profile.payment_details || paymentLogos.length > 0) ? (
-            <PdfBlock title="Payment instructions" body={profile.payment_details ?? ''} logos={paymentLogos} />
+            <View style={s.blocksRight}>
+              <PdfBlock title="Payment instructions" body={profile.payment_details ?? ''} logos={paymentLogos} />
+            </View>
           ) : null}
-          {data.terms ? <PdfBlock title="Terms" body={data.terms} /> : null}
         </View>
 
         <View style={s.footer} fixed>

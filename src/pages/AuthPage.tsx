@@ -4,7 +4,7 @@ import { CheckCircle2, FileText, Receipt, Users } from 'lucide-react'
 import { useAuth } from '../context/AuthProvider'
 import { errorMessage, supabase } from '../lib/supabase'
 import { Logo } from '../components/AppLayout'
-import { Button, Field, inputClass, PageLoader } from '../components/ui'
+import { Button, Field, inputClass, PageLoader, PasswordInput } from '../components/ui'
 
 type Mode = 'signin' | 'signup' | 'forgot'
 
@@ -128,9 +128,8 @@ export default function AuthPage() {
             {mode !== 'forgot' && (
               <Field label="Password" hint={mode === 'signup' ? 'At least 8 characters.' : undefined}>
                 {(id) => (
-                  <input
+                  <PasswordInput
                     id={id}
-                    type="password"
                     autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
                     required
                     minLength={mode === 'signup' ? 8 : undefined}

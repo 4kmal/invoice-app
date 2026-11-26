@@ -112,9 +112,9 @@ export function InvoiceDocument({ data, profile, mode }: DocProps) {
           {contact.length > 0 && <p className="text-zinc-500">{contact.join('  ·  ')}</p>}
           {profile.tax_id && <p className="text-zinc-500">{profile.tax_id}</p>}
         </div>
-        <div className="shrink-0 text-right">
+        <div className="w-72 shrink-0 text-right">
           <p className="text-3xl font-semibold tracking-tight text-indigo-600">{receipt ? 'Receipt' : 'Invoice'}</p>
-          <dl className="mt-3 grid grid-cols-[auto_auto] justify-end gap-x-5 gap-y-0.5">
+          <dl className="mt-3 grid grid-cols-[1fr_auto] gap-x-5 gap-y-0.5">
             {meta.map(([k, v]) => (
               <div key={k} className="contents">
                 <dt className="text-zinc-500">{k}</dt>
@@ -216,13 +216,17 @@ export function InvoiceDocument({ data, profile, mode }: DocProps) {
         </dl>
       </div>
 
-      {/* Footer blocks */}
-      <div className="mt-10 grid grid-cols-2 gap-8">
-        {data.notes && <Block title="Notes" text={data.notes} />}
+      {/* Footer blocks: notes/terms left; payment instructions in the totals column (w-72) so edges line up */}
+      <div className="mt-10 flex justify-between gap-8">
+        <div className="min-w-0 flex-1 space-y-6">
+          {data.notes && <Block title="Notes" text={data.notes} />}
+          {data.terms && <Block title="Terms" text={data.terms} />}
+        </div>
         {!receipt && !paid && (profile.payment_details || paymentLogos.length > 0) && (
-          <Block title="Payment instructions" text={profile.payment_details} logos={paymentLogos} />
+          <div className="w-72 shrink-0">
+            <Block title="Payment instructions" text={profile.payment_details} logos={paymentLogos} />
+          </div>
         )}
-        {data.terms && <Block title="Terms" text={data.terms} />}
       </div>
 
       <PoweredBy />

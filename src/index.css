@@ -16,6 +16,12 @@ input[type="date"] {
   min-height: 2.25rem;
 }
 
+/* Edge adds its own password-reveal eye; we provide one (PasswordInput), so hide the built-in. */
+input::-ms-reveal,
+input::-ms-clear {
+  display: none;
+}
+
 /* Printing an invoice: only the paper is printed, edge to edge on A4. */
 @media print {
   @page {

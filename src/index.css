@@ -1,7 +1,127 @@
 @import "tailwindcss";
 
+/* Dark mode is a class on <html> (set by ThemeProvider + the inline script in index.html). */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* Cards, inputs, bars. Use bg-surface instead of bg-white so it follows the theme. */
+  --color-surface: #fff;
+}
+
+:root {
+  --logo-steam: #b4b4bc;
+  /* Chart ink (src/lib/viz.ts reads these) */
+  --viz-surface: #ffffff;
+  --viz-track: #cde2fb;
+  --viz-grid: #e1e0d9;
+  --viz-axis: #c3c2b7;
+  --viz-muted: #898781;
+  --viz-ink: #0b0b0b;
+  --viz-ink2: #52514e;
+}
+
+/*
+ * Dark theme: the app's classes are written for light (bg-zinc-50, text-zinc-900, …),
+ * so instead of a dark: variant on every class we remap the palette. Zinc flips
+ * (50 = darkest background, 900 = brightest text); the pale status tints (…-50/100/200)
+ * become deep tints and their text shades (…-700/800/900) become light.
+ */
+.dark {
+  color-scheme: dark;
+  --color-surface: oklch(20.5% 0.006 286);
+  --color-zinc-50: oklch(16% 0.005 286);
+  --color-zinc-100: oklch(25% 0.006 286);
+  --color-zinc-200: oklch(29% 0.007 286);
+  --color-zinc-300: oklch(37% 0.01 286);
+  --color-zinc-400: oklch(56% 0.014 286);
+  --color-zinc-500: oklch(68% 0.012 286);
+  --color-zinc-600: oklch(76% 0.01 286);
+  --color-zinc-700: oklch(84% 0.008 286);
+  --color-zinc-800: oklch(90% 0.005 286);
+  --color-zinc-900: oklch(95% 0.003 286);
+  --color-zinc-950: oklch(98% 0.002 286);
+
+  --color-indigo-50: oklch(27% 0.06 277);
+  --color-indigo-100: oklch(31% 0.08 277);
+  --color-indigo-200: oklch(40% 0.11 277);
+  --color-indigo-300: oklch(48% 0.14 277);
+  --color-indigo-700: oklch(80% 0.1 277);
+
+  --color-red-50: oklch(26% 0.06 22);
+  --color-red-200: oklch(38% 0.1 22);
+  --color-red-700: oklch(79% 0.12 22);
+  --color-red-800: oklch(85% 0.09 22);
+
+  --color-amber-50: oklch(27% 0.045 75);
+  --color-amber-100: oklch(32% 0.06 75);
+  --color-amber-200: oklch(40% 0.08 75);
+  --color-amber-700: oklch(82% 0.13 80);
+  --color-amber-800: oklch(87% 0.1 85);
+  --color-amber-900: oklch(91% 0.07 90);
+
+  --color-emerald-50: oklch(26% 0.045 165);
+  --color-emerald-200: oklch(38% 0.08 165);
+  --color-emerald-700: oklch(80% 0.13 165);
+  --color-emerald-800: oklch(86% 0.1 165);
+
+  --logo-steam: #e4e4e7;
+  --viz-surface: oklch(20.5% 0.006 286);
+  --viz-track: #1f3a5c;
+  --viz-grid: #34343b;
+  --viz-axis: #4b4b55;
+  --viz-muted: #a1a1aa;
+  --viz-ink: #f4f4f5;
+  --viz-ink2: #c4c4cc;
+}
+
+/* Indigo text needs to be lighter on dark backgrounds (bg-indigo-600 buttons keep their colour). */
+.dark .text-indigo-600,
+.dark .text-indigo-500 {
+  color: var(--color-indigo-400);
+}
+
+/* The invoice is paper: always light, exactly as the client and the PDF see it. */
+.dark .invoice-doc,
+.dark .paper-inner {
+  color-scheme: light;
+  --color-surface: #fff;
+  --color-zinc-50: oklch(98.5% 0 0);
+  --color-zinc-100: oklch(96.7% 0.001 286.375);
+  --color-zinc-200: oklch(92% 0.004 286.32);
+  --color-zinc-300: oklch(87.1% 0.006 286.286);
+  --color-zinc-400: oklch(70.5% 0.015 286.067);
+  --color-zinc-500: oklch(55.2% 0.016 285.938);
+  --color-zinc-600: oklch(44.2% 0.017 285.786);
+  --color-zinc-700: oklch(37% 0.013 285.805);
+  --color-zinc-800: oklch(27.4% 0.006 286.033);
+  --color-zinc-900: oklch(21% 0.006 285.885);
+  --color-zinc-950: oklch(14.1% 0.005 285.823);
+  --color-indigo-50: oklch(96.2% 0.018 272.314);
+  --color-indigo-100: oklch(93% 0.034 272.788);
+  --color-indigo-200: oklch(87% 0.065 274.039);
+  --color-indigo-300: oklch(78.5% 0.115 274.713);
+  --color-indigo-700: oklch(45.7% 0.24 277.023);
+  --color-red-50: oklch(97.1% 0.013 17.38);
+  --color-red-200: oklch(88.5% 0.062 18.334);
+  --color-red-700: oklch(50.5% 0.213 27.518);
+  --color-red-800: oklch(44.4% 0.177 26.899);
+  --color-amber-50: oklch(98.7% 0.022 95.277);
+  --color-amber-100: oklch(96.2% 0.059 95.617);
+  --color-amber-200: oklch(92.4% 0.12 95.746);
+  --color-amber-700: oklch(55.5% 0.163 48.998);
+  --color-amber-800: oklch(47.3% 0.137 46.201);
+  --color-amber-900: oklch(41.4% 0.112 45.904);
+  --color-emerald-50: oklch(97.9% 0.021 166.113);
+  --color-emerald-200: oklch(90.5% 0.093 164.15);
+  --color-emerald-700: oklch(50.8% 0.118 165.612);
+  --color-emerald-800: oklch(43.2% 0.095 166.913);
+}
+.dark .invoice-doc .text-indigo-600 {
+  color: var(--color-indigo-600);
+}
+.dark .invoice-doc .text-indigo-500 {
+  color: var(--color-indigo-500);
 }
 
 html {
@@ -10,6 +130,60 @@ html {
 
 body {
   @apply bg-zinc-50 text-zinc-900 antialiased;
+}
+
+/* Pixel sambal logo (SambalLogo.tsx): steam rises a pixel at a time, the chilli glints now and then. */
+.sambal-wisp {
+  fill: var(--logo-steam);
+  opacity: 0;
+  animation: sambal-steam 2.4s steps(3, end) infinite;
+}
+.sambal-sparkle {
+  opacity: 0;
+  animation: sambal-sparkle 4.5s steps(1, end) infinite;
+}
+@keyframes sambal-steam {
+  0% {
+    opacity: 0;
+    transform: translateY(1px);
+  }
+  35% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+}
+@keyframes sambal-sparkle {
+  0%,
+  86% {
+    opacity: 0;
+  }
+  88%,
+  93% {
+    opacity: 1;
+  }
+  95%,
+  100% {
+    opacity: 0;
+  }
+}
+.no-logo-anim .sambal-wisp {
+  animation: none;
+  opacity: 0.7;
+}
+.no-logo-anim .sambal-sparkle {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sambal-wisp {
+    animation: none;
+    opacity: 0.7;
+  }
+  .sambal-sparkle {
+    animation: none;
+  }
 }
 
 input[type="date"] {

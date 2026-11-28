@@ -43,7 +43,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <div
             key={t.id}
             role={t.kind === 'error' ? 'alert' : 'status'}
-            className="pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-xl bg-zinc-900 px-4 py-3 text-sm text-white shadow-lg"
+            className="pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-xl bg-[#18181b] px-4 py-3 text-sm text-white shadow-lg dark:bg-[#3a3a42] dark:ring-1 dark:ring-white/10"
           >
             {t.kind === 'success' ? (
               <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-400" />
@@ -51,7 +51,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               <AlertCircle className="mt-0.5 size-4 shrink-0 text-red-400" />
             )}
             <p className="flex-1">{t.message}</p>
-            <button onClick={() => dismiss(t.id)} className="text-zinc-400 hover:text-white" aria-label="Dismiss">
+            <button onClick={() => dismiss(t.id)} className="text-white/60 hover:text-white" aria-label="Dismiss">
               <X className="size-4" />
             </button>
           </div>

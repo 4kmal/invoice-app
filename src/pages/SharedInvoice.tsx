@@ -42,7 +42,7 @@ function SharedView({ shared }: { shared: Shared }) {
 
   return (
     <div className="min-h-dvh bg-zinc-100 print:bg-white">
-      <header className="border-b border-zinc-200 bg-white print:hidden">
+      <header className="border-b border-zinc-200 bg-surface print:hidden">
         <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold text-zinc-900">
@@ -107,7 +107,7 @@ function toProfile(s: Shared): BusinessProfile {
 function NotFound({ message }: { message?: string }) {
   return (
     <div className="flex min-h-dvh items-center justify-center bg-zinc-100 px-4">
-      <div className="max-w-sm rounded-xl bg-white p-8 text-center shadow-sm ring-1 ring-zinc-200">
+      <div className="max-w-sm rounded-xl bg-surface p-8 text-center shadow-sm ring-1 ring-zinc-200">
         <div className="mx-auto mb-4 flex size-12 items-center justify-center rounded-full bg-zinc-100 text-zinc-500">
           <FileX2 className="size-5" />
         </div>

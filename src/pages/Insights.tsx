@@ -95,7 +95,7 @@ export function InsightsView({
               aria-pressed={months === r}
               className={cx(
                 'rounded-md px-3 py-1.5 text-sm font-medium transition-colors',
-                months === r ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-600 hover:text-zinc-900',
+                months === r ? 'bg-surface text-zinc-900 shadow-sm dark:bg-zinc-300' : 'text-zinc-600 hover:text-zinc-900',
               )}
             >
               {r} months
@@ -216,7 +216,7 @@ function IncomeCard({ series, currency, goal }: { series: MonthPoint[]; currency
       {asTable ? (
         <div className="max-h-80 overflow-auto">
           <table className="w-full text-sm">
-            <thead className="sticky top-0 bg-white">
+            <thead className="sticky top-0 bg-surface">
               <tr className="border-b border-zinc-200 text-left text-xs text-zinc-500">
                 <th className="py-2 font-medium">Month</th>
                 <th className="py-2 text-right font-medium">Invoiced</th>
@@ -256,10 +256,10 @@ function IncomeCard({ series, currency, goal }: { series: MonthPoint[]; currency
                 allowDecimals={false}
               />
               <Tooltip
-                cursor={{ fill: 'rgba(11,11,11,0.04)' }}
+                cursor={{ fill: VIZ.ink, fillOpacity: 0.05 }}
                 content={({ active, payload, label }) =>
                   active && payload?.length ? (
-                    <div className="rounded-lg bg-white px-3 py-2 text-xs shadow-lg ring-1 ring-zinc-200">
+                    <div className="rounded-lg bg-surface px-3 py-2 text-xs shadow-lg ring-1 ring-zinc-200">
                       <p className="mb-1 font-semibold text-zinc-900">{String(label)}</p>
                       {payload.map((p) => (
                         <p key={String(p.dataKey)} className="flex items-center gap-2 text-zinc-600">

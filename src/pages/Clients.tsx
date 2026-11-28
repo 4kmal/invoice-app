@@ -286,7 +286,7 @@ export default function Clients() {
 /** Small badge: icon + label (status is never shown by colour alone). */
 function HealthBadge({ icon, label }: { icon: ReactNode; label: string }) {
   return (
-    <span className="inline-flex items-center gap-1 rounded-md bg-white px-1.5 py-0.5 text-[11px] font-medium text-zinc-700 ring-1 ring-zinc-200">
+    <span className="inline-flex items-center gap-1 rounded-md bg-surface px-1.5 py-0.5 text-[11px] font-medium text-zinc-700 ring-1 ring-zinc-200">
       {icon}
       {label}
     </span>

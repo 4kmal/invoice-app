@@ -175,7 +175,7 @@ export default function InvoiceView({ id }: { id: string }) {
               Paid{inv.payment_method ? ` by ${inv.payment_method}` : ''}. Switch to the receipt to send proof of payment.
             </p>
             <div className="flex items-center gap-2">
-              <div className="inline-flex rounded-lg bg-white p-1 ring-1 ring-emerald-200">
+              <div className="inline-flex rounded-lg bg-surface p-1 ring-1 ring-emerald-200">
                 {(['invoice', 'receipt'] as DocMode[]).map((m) => (
                   <button key={m} onClick={() => setMode(m)}
                     className={cx('rounded-md px-3 py-1 text-sm font-medium capitalize',

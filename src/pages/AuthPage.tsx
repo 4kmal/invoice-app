@@ -3,7 +3,8 @@ import { Navigate, useLocation } from 'react-router'
 import { CheckCircle2, FileText, Receipt, Users } from 'lucide-react'
 import { useAuth } from '../context/AuthProvider'
 import { errorMessage, supabase } from '../lib/supabase'
-import { Logo } from '../components/AppLayout'
+import { Logo, ThemeToggle } from '../components/AppLayout'
+import { SambalLogo } from '../components/SambalLogo'
 import { Button, Field, inputClass, PageLoader, PasswordInput } from '../components/ui'
 
 type Mode = 'signin' | 'signup' | 'forgot'
@@ -74,14 +75,14 @@ export default function AuthPage() {
 
   return (
     <div className="grid min-h-dvh lg:grid-cols-2">
-      <div className="relative hidden overflow-hidden bg-indigo-600 p-12 text-indigo-50 lg:flex lg:flex-col lg:justify-between">
+      <div className="relative hidden overflow-hidden bg-indigo-600 p-12 text-white/90 lg:flex lg:flex-col lg:justify-between">
         <div
           className="absolute inset-0 opacity-30"
           style={{ backgroundImage: 'radial-gradient(circle at 20% 20%, #a5b4fc 0, transparent 40%), radial-gradient(circle at 80% 70%, #312e81 0, transparent 45%)' }}
         />
         <div className="relative flex items-center gap-2 text-lg font-semibold text-white">
-          <span className="flex size-8 items-center justify-center rounded-lg bg-white/15">
-            <FileText className="size-4" />
+          <span className="flex size-10 items-center justify-center rounded-lg bg-white/15">
+            <SambalLogo className="size-8" />
           </span>
           Invoice App
         </div>
@@ -95,16 +96,17 @@ export default function AuthPage() {
               { icon: CheckCircle2, text: 'Print or download crisp PDFs to send to clients' },
             ].map(({ icon: Icon, text }) => (
               <li key={text} className="flex items-start gap-3">
-                <Icon className="mt-0.5 size-4 shrink-0 text-indigo-200" />
+                <Icon className="mt-0.5 size-4 shrink-0 text-white/70" />
                 {text}
               </li>
             ))}
           </ul>
         </div>
-        <p className="relative text-xs text-indigo-200">Built for freelancers.</p>
+        <p className="relative text-xs text-white/70">Built for freelancers.</p>
       </div>
 
-      <div className="flex items-center justify-center px-4 py-12 sm:px-8">
+      <div className="relative flex items-center justify-center px-4 py-12 sm:px-8">
+        <ThemeToggle className="absolute top-4 right-4" />
         <div className="w-full max-w-sm">
           <Logo className="mb-10 lg:hidden" />
           <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">{copy.title}</h1>

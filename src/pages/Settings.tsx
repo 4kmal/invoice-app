@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react'
-import { Check, ImagePlus, LogOut, Trash2 } from 'lucide-react'
+import { Check, ImagePlus, LogOut, Monitor, Moon, Sun, Trash2 } from 'lucide-react'
 import { updateProfile } from '../lib/api'
 import { PAYMENT_LOGOS } from '../lib/branding'
 import { PAYMENT_LOGO_URLS } from '../lib/paymentLogoUrls'
@@ -11,7 +11,9 @@ import { useAuth } from '../context/AuthProvider'
 import { useLoadedProfile, useProfile } from '../context/ProfileProvider'
 import { useToast } from '../context/ToastProvider'
 import { NotificationsSection } from '../components/NotificationsSection'
-import { Button, Card, cx, Field, inputClass, PageHeader, PasswordInput, RichTextarea } from '../components/ui'
+import { SambalLogo } from '../components/SambalLogo'
+import { useTheme, type ThemeChoice } from '../context/ThemeProvider'
+import { Button, Card, cx, Field, inputClass, PageHeader, PasswordInput, RichTextarea, Toggle } from '../components/ui'
 
 type Editable = Omit<BusinessProfile, 'user_id'>
 
@@ -94,6 +96,10 @@ export default function Settings() {
       />
 
       <div className="space-y-6">
+        <Section title="Appearance" description="How the app looks on this device. Changes apply instantly.">
+          <AppearanceSettings />
+        </Section>
+
         <Section title="Business" description="Shown at the top of every invoice and receipt.">
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="sm:col-span-2">
@@ -299,7 +305,7 @@ function PaymentLogoPicker({ value, onChange }: { value: string[]; onChange: (ke
               aria-checked={on}
               onClick={() => toggle(logo.key)}
               className={cx(
-                'relative flex flex-col items-center gap-2 rounded-lg bg-white px-3 pt-4 pb-2.5 text-center ring-1 transition',
+                'relative flex flex-col items-center gap-2 rounded-lg bg-surface px-3 pt-4 pb-2.5 text-center ring-1 transition',
                 on ? 'ring-2 ring-indigo-600' : 'ring-zinc-200 hover:ring-zinc-300',
               )}
             >
@@ -308,7 +314,9 @@ function PaymentLogoPicker({ value, onChange }: { value: string[]; onChange: (ke
                   <Check className="size-3" />
                 </span>
               )}
-              <img src={PAYMENT_LOGO_URLS[logo.key]} alt="" className="h-7 w-auto max-w-full object-contain" />
+              <span className="flex h-9 max-w-full items-center rounded-md bg-white px-1.5">
+                <img src={PAYMENT_LOGO_URLS[logo.key]} alt="" className="h-7 w-auto max-w-full object-contain" />
+              </span>
               <span className="text-xs leading-tight text-zinc-700">
                 {logo.name}
                 <span className="block text-[10px] text-zinc-400">{logo.kind}</span>
@@ -318,6 +326,66 @@ function PaymentLogoPicker({ value, onChange }: { value: string[]; onChange: (ke
         })}
       </div>
     </fieldset>
+  )
+}
+
+const THEME_OPTIONS: { value: ThemeChoice; label: string; hint: string; icon: typeof Sun }[] = [
+  { value: 'system', label: 'System', hint: 'Match this device', icon: Monitor },
+  { value: 'light', label: 'Light', hint: 'Always light', icon: Sun },
+  { value: 'dark', label: 'Dark', hint: 'Easy on the eyes', icon: Moon },
+]
+
+function AppearanceSettings() {
+  const { appearance, resolved, setAppearance } = useTheme()
+  return (
+    <div className="space-y-5">
+      <fieldset>
+        <legend className="mb-1.5 text-sm font-medium text-zinc-700">Theme</legend>
+        <div role="radiogroup" aria-label="Theme" className="grid grid-cols-3 gap-2">
+          {THEME_OPTIONS.map(({ value, label, hint, icon: Icon }) => {
+            const on = appearance.theme === value
+            return (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                onClick={() => setAppearance({ theme: value })}
+                className={cx(
+                  'flex flex-col items-center gap-1.5 rounded-lg bg-surface px-2 py-3 text-center ring-1 transition',
+                  on ? 'ring-2 ring-indigo-600' : 'ring-zinc-200 hover:ring-zinc-300',
+                )}
+              >
+                <Icon className={cx('size-5', on ? 'text-indigo-600' : 'text-zinc-500')} />
+                <span className="text-sm font-medium text-zinc-900">{label}</span>
+                <span className="hidden text-xs text-zinc-500 sm:block">{hint}</span>
+              </button>
+            )
+          })}
+        </div>
+        {appearance.theme === 'system' && (
+          <p className="mt-1.5 text-xs text-zinc-500">This device is using {resolved} mode right now.</p>
+        )}
+      </fieldset>
+
+      <div className="flex items-center gap-3">
+        <span className="flex size-14 shrink-0 items-center justify-center rounded-xl bg-zinc-100 ring-1 ring-zinc-200">
+          <SambalLogo className="size-10" title="Sambal logo preview" />
+        </span>
+        <div className="flex-1">
+          <Toggle
+            label="Animate logo"
+            description="Steam rises from the sambal. Stays still if your device asks for reduced motion."
+            checked={appearance.animateLogo}
+            onChange={(v) => setAppearance({ animateLogo: v })}
+          />
+        </div>
+      </div>
+
+      <p className="text-xs text-zinc-500">
+        Saved on this device only. Invoices, share links, prints and PDFs always stay on white paper.
+      </p>
+    </div>
   )
 }
 

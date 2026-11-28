@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes, useNavigate, useParams } from '
 import { AuthProvider, useAuth } from './context/AuthProvider'
 import { ProfileProvider } from './context/ProfileProvider'
 import { ToastProvider } from './context/ToastProvider'
+import { ThemeProvider } from './context/ThemeProvider'
 import { AppLayout } from './components/AppLayout'
 import AuthPage from './pages/AuthPage'
 import ResetPassword from './pages/ResetPassword'
@@ -42,38 +43,40 @@ function RecoveryRedirect() {
 export default function App() {
   return (
     <BrowserRouter>
-      <ToastProvider>
-        <AuthProvider>
-          <ProfileProvider>
-            <RecoveryRedirect />
-            <Routes>
-              <Route path="/login" element={<AuthPage />} />
-              <Route path="/reset-password" element={<ResetPassword />} />
-              {/* Public, no sign-in: a client opens the invoice you shared */}
-              <Route path="/i/:token" element={<SharedInvoice />} />
-              <Route element={<AppLayout />}>
-                <Route index element={<Dashboard />} />
-                <Route path="invoices" element={<Invoices />} />
-                <Route path="invoices/new" element={<EditorRoute />} />
-                <Route path="recurring" element={<Recurring />} />
-                <Route path="invoices/:id" element={<ViewRoute />} />
-                <Route path="invoices/:id/edit" element={<EditorRoute />} />
-                <Route
-                  path="insights"
-                  element={
-                    <Suspense fallback={<PageLoader />}>
-                      <Insights />
-                    </Suspense>
-                  }
-                />
-                <Route path="clients" element={<Clients />} />
-                <Route path="settings" element={<Settings />} />
-              </Route>
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </ProfileProvider>
-        </AuthProvider>
-      </ToastProvider>
+      <ThemeProvider>
+        <ToastProvider>
+          <AuthProvider>
+            <ProfileProvider>
+              <RecoveryRedirect />
+              <Routes>
+                <Route path="/login" element={<AuthPage />} />
+                <Route path="/reset-password" element={<ResetPassword />} />
+                {/* Public, no sign-in: a client opens the invoice you shared */}
+                <Route path="/i/:token" element={<SharedInvoice />} />
+                <Route element={<AppLayout />}>
+                  <Route index element={<Dashboard />} />
+                  <Route path="invoices" element={<Invoices />} />
+                  <Route path="invoices/new" element={<EditorRoute />} />
+                  <Route path="recurring" element={<Recurring />} />
+                  <Route path="invoices/:id" element={<ViewRoute />} />
+                  <Route path="invoices/:id/edit" element={<EditorRoute />} />
+                  <Route
+                    path="insights"
+                    element={
+                      <Suspense fallback={<PageLoader />}>
+                        <Insights />
+                      </Suspense>
+                    }
+                  />
+                  <Route path="clients" element={<Clients />} />
+                  <Route path="settings" element={<Settings />} />
+                </Route>
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </ProfileProvider>
+          </AuthProvider>
+        </ToastProvider>
+      </ThemeProvider>
     </BrowserRouter>
   )
 }

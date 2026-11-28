@@ -1,7 +1,9 @@
 import { NavLink, Link, Outlet, Navigate, useLocation } from 'react-router'
-import { LayoutDashboard, FileText, Users, Settings, Plus, LogOut, ChartColumn } from 'lucide-react'
+import { LayoutDashboard, FileText, Users, Settings, Plus, LogOut, ChartColumn, Moon, Sun } from 'lucide-react'
 import { useAuth } from '../context/AuthProvider'
 import { useProfile } from '../context/ProfileProvider'
+import { useTheme } from '../context/ThemeProvider'
+import { SambalLogo } from './SambalLogo'
 import { buttonClass, cx, ErrorBox, PageLoader } from './ui'
 
 const NAV = [
@@ -15,9 +17,26 @@ const NAV = [
 export function Logo({ className }: { className?: string }) {
   return (
     <span className={cx('flex items-center gap-2 font-semibold tracking-tight text-zinc-900', className)}>
-      <img src="/favicon.svg" alt="" className="size-7" />
+      <SambalLogo className="size-8" />
       Invoice App
     </span>
+  )
+}
+
+/** Quick light/dark switch (the full choice, incl. System, is in Settings → Appearance). */
+export function ThemeToggle({ className }: { className?: string }) {
+  const { resolved, toggle } = useTheme()
+  const label = resolved === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'
+  return (
+    <button
+      type="button"
+      onClick={toggle}
+      title={label}
+      aria-label={label}
+      className={cx('flex size-9 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900', className)}
+    >
+      {resolved === 'dark' ? <Sun className="size-4" /> : <Moon className="size-4" />}
+    </button>
   )
 }
 
@@ -33,7 +52,7 @@ export function AppLayout() {
   return (
     <div className="min-h-dvh bg-zinc-50 print:bg-white">
       {/* Desktop sidebar */}
-      <aside className="fixed inset-y-0 left-0 hidden w-60 flex-col border-r border-zinc-200 bg-white px-4 py-5 lg:flex print:hidden">
+      <aside className="fixed inset-y-0 left-0 hidden w-60 flex-col border-r border-zinc-200 bg-surface px-4 py-5 lg:flex print:hidden">
         <Link to="/" className="px-2">
           <Logo />
         </Link>
@@ -62,23 +81,29 @@ export function AppLayout() {
           <p className="truncate px-2 text-xs text-zinc-500" title={user.email}>
             {user.email}
           </p>
-          <button
-            onClick={() => void signOut()}
-            className="mt-2 flex w-full items-center gap-3 rounded-lg px-2 py-2 text-sm text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
-          >
-            <LogOut className="size-4" /> Sign out
-          </button>
+          <div className="mt-2 flex items-center gap-1">
+            <button
+              onClick={() => void signOut()}
+              className="flex flex-1 items-center gap-3 rounded-lg px-2 py-2 text-sm text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
+            >
+              <LogOut className="size-4" /> Sign out
+            </button>
+            <ThemeToggle />
+          </div>
         </div>
       </aside>
 
       {/* Mobile top bar */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-zinc-200 bg-white/90 px-4 backdrop-blur lg:hidden print:hidden">
+      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-zinc-200 bg-surface/90 px-4 backdrop-blur lg:hidden print:hidden">
         <Link to="/">
           <Logo />
         </Link>
-        <Link to="/invoices/new" className={buttonClass('primary', 'sm')}>
-          <Plus className="size-4" /> New
-        </Link>
+        <div className="flex items-center gap-1">
+          <ThemeToggle />
+          <Link to="/invoices/new" className={buttonClass('primary', 'sm')}>
+            <Plus className="size-4" /> New
+          </Link>
+        </div>
       </header>
 
       <main className="px-4 pt-6 pb-28 sm:px-6 lg:ml-60 lg:px-10 lg:pt-10 lg:pb-12 print:m-0 print:p-0">
@@ -94,7 +119,7 @@ export function AppLayout() {
       </main>
 
       {/* Mobile bottom tabs */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-zinc-200 bg-white pb-[env(safe-area-inset-bottom)] lg:hidden print:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-zinc-200 bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden print:hidden">
         {NAV.map(({ to, label, icon: Icon, end }) => (
           <NavLink
             key={to}

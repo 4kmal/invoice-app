@@ -1,7 +1,8 @@
 // Chart colours (dataviz reference palette, validated on the app's white card surface).
+// Neutrals are CSS variables (index.css) so charts follow light/dark mode; series colours read on both.
 // Series colours are for marks only — text always uses the ink tokens.
 export const VIZ = {
-  surface: '#ffffff',
+  surface: 'var(--viz-surface)',
   /** Categorical slot 1 — "Received" / single-series bars. */
   series1: '#2a78d6',
   /** Categorical slot 2 — "Invoiced". */
@@ -10,12 +11,12 @@ export const VIZ = {
   early: '#2a78d6',
   late: '#e34948',
   /** Lighter step of the blue ramp, for meter tracks. */
-  track: '#cde2fb',
-  grid: '#e1e0d9',
-  axis: '#c3c2b7',
-  muted: '#898781',
-  ink: '#0b0b0b',
-  ink2: '#52514e',
+  track: 'var(--viz-track)',
+  grid: 'var(--viz-grid)',
+  axis: 'var(--viz-axis)',
+  muted: 'var(--viz-muted)',
+  ink: 'var(--viz-ink)',
+  ink2: 'var(--viz-ink2)',
   /** Status palette — always shown with an icon + label, never colour alone. */
   status: { good: '#0ca30c', warning: '#fab219', serious: '#ec835a', critical: '#d03b3b' },
 } as const

@@ -25,7 +25,7 @@ type Size = 'sm' | 'md'
 
 const VARIANTS: Record<Variant, string> = {
   primary: 'bg-indigo-600 text-white shadow-sm hover:bg-indigo-500 disabled:bg-indigo-400',
-  secondary: 'bg-white text-zinc-700 shadow-sm ring-1 ring-inset ring-zinc-300 hover:bg-zinc-50 disabled:text-zinc-400',
+  secondary: 'bg-surface text-zinc-700 shadow-sm ring-1 ring-inset ring-zinc-300 hover:bg-zinc-50 disabled:text-zinc-400',
   ghost: 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 disabled:text-zinc-400',
   danger: 'bg-red-600 text-white shadow-sm hover:bg-red-500 disabled:bg-red-400',
   success: 'bg-emerald-600 text-white shadow-sm hover:bg-emerald-500 disabled:bg-emerald-400',
@@ -70,7 +70,7 @@ export function Button({ variant, size, loading, className, children, disabled, 
 // ---------------------------------------------------------------------------
 
 export const inputClass = cx(
-  'block w-full rounded-lg border-0 bg-white px-3 py-2 text-sm text-zinc-900 shadow-sm',
+  'block w-full rounded-lg border-0 bg-surface px-3 py-2 text-sm text-zinc-900 shadow-sm',
   'ring-1 ring-inset ring-zinc-300 placeholder:text-zinc-400',
   'focus:ring-2 focus:ring-inset focus:ring-indigo-600 focus:outline-none',
   'disabled:bg-zinc-50 disabled:text-zinc-500',
@@ -173,12 +173,44 @@ export function Field({ label, hint, className, children }: FieldProps) {
   )
 }
 
+/** A labelled on/off switch row. */
+export function Toggle({
+  label,
+  description,
+  checked,
+  onChange,
+}: {
+  label: string
+  description?: ReactNode
+  checked: boolean
+  onChange: (v: boolean) => void
+}) {
+  return (
+    <label className={cx('flex cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-sm ring-1',
+      checked ? 'bg-indigo-50/50 ring-indigo-200' : 'ring-zinc-200')}>
+      <span className="min-w-0">
+        <span className="block text-zinc-700">{label}</span>
+        {description && <span className="mt-0.5 block text-xs text-zinc-500">{description}</span>}
+      </span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        onClick={() => onChange(!checked)}
+        className={cx('relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors', checked ? 'bg-indigo-600' : 'bg-zinc-300')}
+      >
+        <span className={cx('absolute top-0.5 size-4 rounded-full bg-white shadow transition-transform', checked ? 'translate-x-4.5' : 'translate-x-0.5')} />
+      </button>
+    </label>
+  )
+}
+
 // ---------------------------------------------------------------------------
 // Layout bits
 // ---------------------------------------------------------------------------
 
 export function Card({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={cx('rounded-xl bg-white shadow-sm ring-1 ring-zinc-200', className)}>{children}</div>
+  return <div className={cx('rounded-xl bg-surface shadow-sm ring-1 ring-zinc-200', className)}>{children}</div>
 }
 
 export function PageHeader({
@@ -310,13 +342,13 @@ export function Modal({
   if (!open) return null
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center sm:items-center sm:p-4 print:hidden">
-      <div className="absolute inset-0 bg-zinc-900/40 backdrop-blur-[2px]" onClick={onClose} />
+      <div className="absolute inset-0 bg-zinc-950/40 backdrop-blur-[2px] dark:bg-black/60" onClick={onClose} />
       <div
         role="dialog"
         aria-modal="true"
         aria-label={title}
         className={cx(
-          'relative flex max-h-[92dvh] w-full flex-col rounded-t-2xl bg-white shadow-xl sm:rounded-2xl',
+          'relative flex max-h-[92dvh] w-full flex-col rounded-t-2xl bg-surface shadow-xl dark:ring-1 dark:ring-zinc-200 sm:rounded-2xl',
           size === 'lg' ? 'sm:max-w-2xl' : 'sm:max-w-md',
         )}
       >

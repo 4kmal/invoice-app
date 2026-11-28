@@ -3,8 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#4f46e5" />
+    <meta name="theme-color" content="#ffffff" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <script>
+      // Apply the saved theme before first paint (same key/logic as src/context/ThemeProvider.tsx).
+      try {
+        var a = JSON.parse(localStorage.getItem('invoice-app:appearance') || '{}')
+        var t = a.theme === 'light' || a.theme === 'dark' ? a.theme : 'system'
+        var dark = t === 'dark' || (t === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+        var c = document.documentElement.classList
+        if (dark) c.add('dark')
+        if (a.animateLogo === false) c.add('no-logo-anim')
+        if (dark) document.querySelector('meta[name="theme-color"]').setAttribute('content', '#1a1a1d')
+      } catch (e) {}
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />

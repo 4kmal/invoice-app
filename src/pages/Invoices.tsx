@@ -127,7 +127,7 @@ export default function Invoices() {
                 onClick={() => setParam('status', t.key === 'all' ? null : t.key)}
                 className={cx(
                   'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap transition-colors',
-                  tab === t.key ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-600 hover:text-zinc-900',
+                  tab === t.key ? 'bg-surface text-zinc-900 shadow-sm dark:bg-zinc-300' : 'text-zinc-600 hover:text-zinc-900',
                 )}
               >
                 {t.label}

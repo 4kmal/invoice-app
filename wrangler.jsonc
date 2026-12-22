@@ -26,7 +26,8 @@
   "vars": {
     "APP_URL": "https://invoice-app.iamaleep.workers.dev",
     "GOOGLE_CLIENT_ID": "734002060225-218tsmodbec8d8mkjg3hlenqktbfiuen.apps.googleusercontent.com",
-    "EMAIL_FROM": "Invoices <invoices@exepert.com>"
+    // Must be on a domain verified in Resend (auth.exepert.com is).
+    "EMAIL_FROM": "Invoice App <invoices@auth.exepert.com>"
   },
   "observability": { "enabled": true }
 }

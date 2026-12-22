@@ -5,7 +5,7 @@ import { useAuth } from '../context/AuthProvider'
 import { authClient, authErrorMessage } from '../lib/authClient'
 import { Logo, ThemeToggle } from '../components/AppLayout'
 import { SambalLogo } from '../components/SambalLogo'
-import { Button, Field, inputClass, PageLoader, PasswordInput } from '../components/ui'
+import { Button, cx, Field, inputClass, PageLoader, PasswordInput, touchTarget } from '../components/ui'
 
 type Mode = 'signin' | 'signup' | 'forgot'
 
@@ -136,7 +136,7 @@ export default function AuthPage() {
       <div className="relative flex items-center justify-center px-4 py-12 sm:px-8">
         <ThemeToggle className="absolute top-4 right-4" />
         <div className="w-full max-w-sm">
-          <Link to="/" className="mb-8 inline-flex items-center gap-1.5 text-sm text-zinc-500 hover:text-zinc-900">
+          <Link to="/" className="mb-8 inline-flex items-center gap-1.5 text-sm text-zinc-500 hover:text-zinc-900 pointer-coarse:min-h-11">
             <ArrowLeft className="size-4" /> Back to home
           </Link>
           <Logo className="mb-10 lg:hidden" />
@@ -206,13 +206,13 @@ export default function AuthPage() {
             {mode === 'signin' && (
               <>
                 <p>
-                  <button onClick={() => switchMode('forgot')} className="font-medium text-indigo-600 hover:text-indigo-500">
+                  <button onClick={() => switchMode('forgot')} className="font-medium text-indigo-600 hover:text-indigo-500 pointer-coarse:min-h-11 pointer-coarse:px-1">
                     Forgot your password?
                   </button>
                 </p>
                 <p>
                   No account yet?{' '}
-                  <button onClick={() => switchMode('signup')} className="font-medium text-indigo-600 hover:text-indigo-500">
+                  <button onClick={() => switchMode('signup')} className="font-medium text-indigo-600 hover:text-indigo-500 pointer-coarse:min-h-11 pointer-coarse:px-1">
                     Create one
                   </button>
                 </p>
@@ -220,7 +220,7 @@ export default function AuthPage() {
             )}
             {mode !== 'signin' && (
               <p>
-                <button onClick={() => switchMode('signin')} className="font-medium text-indigo-600 hover:text-indigo-500">
+                <button onClick={() => switchMode('signin')} className="font-medium text-indigo-600 hover:text-indigo-500 pointer-coarse:min-h-11 pointer-coarse:px-1">
                   Back to sign in
                 </button>
               </p>
@@ -230,8 +230,8 @@ export default function AuthPage() {
           {mode !== 'forgot' && (
             <p className="mt-8 text-center text-xs leading-relaxed text-zinc-500">
               By continuing you agree to our{' '}
-              <Link to="/terms" className="underline underline-offset-2 hover:text-zinc-900">Terms</Link> and{' '}
-              <Link to="/privacy" className="underline underline-offset-2 hover:text-zinc-900">Privacy Policy</Link>.
+              <Link to="/terms" className={cx("relative underline underline-offset-2 hover:text-zinc-900", touchTarget)}>Terms</Link> and{' '}
+              <Link to="/privacy" className={cx("relative underline underline-offset-2 hover:text-zinc-900", touchTarget)}>Privacy Policy</Link>.
             </p>
           )}
         </div>

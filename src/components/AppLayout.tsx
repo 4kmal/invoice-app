@@ -35,7 +35,7 @@ export function ThemeToggle({ className }: { className?: string }) {
       onClick={toggle}
       title={label}
       aria-label={label}
-      className={cx('flex size-9 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900', className)}
+      className={cx('flex size-9 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 pointer-coarse:size-11', className)}
     >
       {resolved === 'dark' ? <Sun className="size-4" /> : <Moon className="size-4" />}
     </button>
@@ -76,7 +76,7 @@ export function AppLayout({ signedOutHome }: { signedOutHome?: ReactNode }) {
               end={end}
               className={({ isActive }) =>
                 cx(
-                  'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
+                  'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors pointer-coarse:min-h-11',
                   isActive ? 'bg-indigo-50 text-indigo-700' : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900',
                 )
               }
@@ -96,7 +96,7 @@ export function AppLayout({ signedOutHome }: { signedOutHome?: ReactNode }) {
           <div className="mt-2 flex items-center gap-1">
             <button
               onClick={() => void signOut()}
-              className="flex flex-1 items-center gap-3 rounded-lg px-2 py-2 text-sm text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
+              className="flex flex-1 items-center gap-3 rounded-lg px-2 py-2 text-sm text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 pointer-coarse:min-h-11"
             >
               <LogOut className="size-4" /> Sign out
             </button>

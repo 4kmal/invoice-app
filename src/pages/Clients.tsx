@@ -163,7 +163,7 @@ export default function Clients() {
               className={cx(inputClass, 'pl-9')} aria-label="Search clients" data-search />
           </div>
           <select aria-label="Sort clients" value={sortBy} onChange={(e) => changeSort(e.target.value as ClientSort)}
-            className={cx(inputClass, 'w-auto')}>
+            className={cx(inputClass, 'w-auto! shrink-0')}>
             <option value="name">Name A–Z</option>
             <option value="value">Lifetime value</option>
             <option value="recent">Last invoiced</option>
@@ -190,7 +190,7 @@ export default function Clients() {
           />
         </Card>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {filtered.map((c) => {
             const st = stats.get(c.id)
             const h = health.get(c.id)

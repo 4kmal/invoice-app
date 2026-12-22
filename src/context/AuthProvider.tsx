@@ -1,6 +1,25 @@
 import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react'
 import { authClient } from '../lib/authClient'
 import { clearSupabaseToken } from '../lib/supabase'
+import { clearInvoicesPrefetch } from '../lib/api'
+
+// Remembers that this browser had a session, so the next visit can show the app frame while it is checked.
+const SIGNED_IN_HINT = 'ia:signed-in'
+export const wasSignedIn = (): boolean => {
+  try {
+    return localStorage.getItem(SIGNED_IN_HINT) === '1'
+  } catch {
+    return false
+  }
+}
+function setSignedInHint(on: boolean) {
+  try {
+    if (on) localStorage.setItem(SIGNED_IN_HINT, '1')
+    else localStorage.removeItem(SIGNED_IN_HINT)
+  } catch {
+    // private mode: the hint is only a nicety
+  }
+}
 
 export interface AuthUser {
   id: string
@@ -37,8 +56,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (isPending) return
     const id = user?.id ?? null
-    if (lastUserId.current !== undefined && lastUserId.current !== id) clearSupabaseToken()
+    if (lastUserId.current !== undefined && lastUserId.current !== id) {
+      clearSupabaseToken()
+      // Signing out or switching accounts drops data fetched for the previous user. (On sign-in from
+      // signed out there's nothing stale, and ProfileProvider has already started this user's list.)
+      if (lastUserId.current !== null) clearInvoicesPrefetch()
+    }
     lastUserId.current = id
+    setSignedInHint(!!id)
   }, [user?.id, isPending])
 
   const value: AuthState = {

@@ -151,6 +151,7 @@ export type InvoiceSummary = Pick<
   | 'recurring_id'
   | 'amount_paid'
   | 'share_token'
+  | 'client_email'
 >
 
 /** Fields sent to the save_invoice RPC. Blank `number` = auto-assign. */

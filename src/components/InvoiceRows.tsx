@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { ArrowDown, ArrowUp, ChevronRight, Repeat } from 'lucide-react'
 import { balanceDue, displayStatus, dueLabel, formatDate, formatMoney } from '../lib/format'
@@ -53,6 +54,8 @@ interface RowsProps {
   compact?: boolean
   /** Narrow panels: always the stacked list, never the table. */
   listOnly?: boolean
+  /** List rows only: small buttons shown under the row (outside its link), e.g. Remind / Paid. */
+  rowActions?: (inv: InvoiceSummary) => ReactNode
   sort?: SortState
   onSort?: (s: SortState) => void
   /** Selection: pass both to show checkboxes. */
@@ -64,7 +67,7 @@ interface RowsProps {
 }
 
 /** Responsive invoice list: table on wide screens, stacked rows on phones. */
-export function InvoiceRows({ invoices, compact, listOnly, sort, onSort, selected, onSelect, selectMode, actions }: RowsProps) {
+export function InvoiceRows({ invoices, compact, listOnly, rowActions, sort, onSort, selected, onSelect, selectMode, actions }: RowsProps) {
   // Compact tables drop the Issued column until there is room for it (Status already shows the due date).
   const issuedCol = compact ? 'hidden 2xl:table-cell' : undefined
   const selectable = !!selected && !!onSelect
@@ -179,7 +182,7 @@ export function InvoiceRows({ invoices, compact, listOnly, sort, onSort, selecte
         {invoices.map((inv) => {
           const on = selectable && selected.has(inv.id)
           return (
-            <li key={inv.id} className={cx('flex items-center', on && 'bg-indigo-50/40')}>
+            <li key={inv.id} className={cx('flex flex-wrap items-center', on && 'bg-indigo-50/40')}>
               {selectable && selectMode && (
                 <label className="flex self-stretch items-center pl-4">
                   <input
@@ -202,20 +205,24 @@ export function InvoiceRows({ invoices, compact, listOnly, sort, onSort, selecte
                 }}
                 className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 active:bg-zinc-50"
               >
+                {/* Line 1: who and how much (the name gets the full width); line 2: status, number, due. */}
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <p className="truncate font-medium text-zinc-900">{inv.client_name || 'No client'}</p>
-                    <StatusBadge status={displayStatus(inv)} />
+                  <div className="flex items-baseline gap-3">
+                    <p className="min-w-0 flex-1 truncate font-medium text-zinc-900">{inv.client_name || 'No client'}</p>
+                    <p className="shrink-0 text-right font-medium whitespace-nowrap text-zinc-900 tabular-nums">{amount(inv)}</p>
                   </div>
-                  <p className="mt-0.5 flex items-center gap-1 truncate text-xs text-zinc-500">
-                    {inv.number}
-                    {inv.recurring_id && <Repeat className="size-3 shrink-0" aria-label="Recurring" />}· {dueLabel(inv)}
-                  </p>
+                  <div className="mt-1 flex min-w-0 items-center gap-2 text-xs text-zinc-500">
+                    <StatusBadge status={displayStatus(inv)} />
+                    <span className="flex min-w-0 items-center gap-1 truncate">
+                      {inv.number}
+                      {inv.recurring_id && <Repeat className="size-3 shrink-0" aria-label="Recurring" />}· {dueLabel(inv)}
+                    </span>
+                  </div>
                 </div>
-                <p className="text-right font-medium whitespace-nowrap text-zinc-900 tabular-nums">{amount(inv)}</p>
-                {!actions && <ChevronRight className="size-4 shrink-0 text-zinc-300" />}
+                {!actions && !rowActions && <ChevronRight className="size-4 shrink-0 text-zinc-300" />}
               </Link>
               {actions && !selectMode && <Menu items={actions(inv)} label={`Actions for ${inv.number}`} className="pr-2" />}
+              {rowActions && <div className="-mt-1 flex w-full flex-wrap gap-2 px-4 pb-3">{rowActions(inv)}</div>}
             </li>
           )
         })}

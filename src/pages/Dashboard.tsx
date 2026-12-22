@@ -1,8 +1,8 @@
 import { Link } from 'react-router'
 import {
-  AlertTriangle, ArrowRight, Building2, CircleCheck, CircleDollarSign, Clock, FilePlus2, FileText, PiggyBank, Target, TrendingUp,
+  AlertTriangle, ArrowRight, BellRing, Building2, CheckCircle2, CircleCheck, CircleDollarSign, Clock, FilePlus2, FileText, PiggyBank, Target, TrendingUp,
 } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { listInvoices } from '../lib/api'
 import { goalProgress, taxReserve } from '../lib/analytics'
 import { displayStatus, formatMoney, formatMoneyWhole, parseISODate, sumByCurrency, sumOwedByCurrency, todayISO } from '../lib/format'
@@ -12,7 +12,9 @@ import { useAsync } from '../lib/useAsync'
 import { useLoadedProfile } from '../context/ProfileProvider'
 import { InvoiceRows } from '../components/InvoiceRows'
 import { useHiddenIds } from '../lib/useUndoableDelete'
-import { buttonClass, Card, EmptyState, ErrorBox, PageHeader, StatSkeleton } from '../components/ui'
+import { reminderEmail } from '../lib/emails'
+import { PaymentModal } from '../components/PaymentModal'
+import { buttonClass, Card, cx, EmptyState, ErrorBox, PageHeader, StatSkeleton } from '../components/ui'
 
 function greeting(): string {
   const h = new Date().getHours()
@@ -23,6 +25,7 @@ export default function Dashboard() {
   const profile = useLoadedProfile()
   const { data: invoices, error, loading, reload } = useAsync(listInvoices, [])
   const hidden = useHiddenIds()
+  const [paying, setPaying] = useState<InvoiceSummary | null>(null)
 
   if (loading && !invoices) return <StatSkeleton />
   if (error) return <ErrorBox message={error} onRetry={reload} />
@@ -43,7 +46,8 @@ export default function Dashboard() {
         title={`${greeting()}${profile.business_name ? `, ${profile.business_name}` : ''}`}
         description="Here's where your invoices stand today."
         actions={
-          <Link to="/invoices/new" className={buttonClass('primary')}>
+          // Phones already have + New in the top bar.
+          <Link to="/invoices/new" className={buttonClass('primary', 'md', 'max-lg:hidden')}>
             <FilePlus2 className="size-4" /> New invoice
           </Link>
         }
@@ -87,6 +91,7 @@ export default function Dashboard() {
           icon={<CircleDollarSign className="size-4" />}
           tone="emerald"
           label="Paid this month"
+          shortLabel="This month"
           amounts={sumByCurrency(paidMonth)}
           currency={profile.default_currency}
           sub={`${paidMonth.length} payment${paidMonth.length === 1 ? '' : 's'}`}
@@ -136,10 +141,38 @@ export default function Dashboard() {
           {overdue.length === 0 && unpaid.length === 0 ? (
             <p className="px-5 py-10 text-center text-sm text-zinc-500">Nothing outstanding. Nice work! 🎉</p>
           ) : (
-            <InvoiceRows invoices={(overdue.length ? overdue : unpaid).slice(0, 6)} listOnly />
+            <InvoiceRows
+              invoices={(overdue.length ? overdue : unpaid).slice(0, 6)}
+              listOnly
+              rowActions={(inv) => {
+                const remind = reminderEmail(inv, profile)
+                const small = 'h-8 gap-1.5 rounded-lg px-2.5 text-xs'
+                return (
+                  <>
+                    {remind && (
+                      <a href={remind} className={buttonClass('secondary', 'sm', small)} title={`Email ${inv.client_name ?? 'the client'} a reminder`}>
+                        <BellRing className="size-3.5" /> Remind
+                      </a>
+                    )}
+                    <button type="button" onClick={() => setPaying(inv)} className={buttonClass('secondary', 'sm', cx(small, 'text-emerald-700'))}>
+                      <CheckCircle2 className="size-3.5" /> Mark paid
+                    </button>
+                  </>
+                )
+              }}
+            />
           )}
         </Card>
       </div>
+
+      <PaymentModal
+        invoice={paying}
+        onClose={() => setPaying(null)}
+        onSaved={() => {
+          setPaying(null)
+          reload()
+        }}
+      />
     </>
   )
 }
@@ -248,6 +281,7 @@ function Stat({
   icon,
   tone,
   label,
+  shortLabel,
   amounts,
   currency,
   sub,
@@ -255,6 +289,8 @@ function Stat({
   icon: ReactNode
   tone: keyof typeof TONES
   label: string
+  /** Shown on phones, where the full label would wrap. */
+  shortLabel?: string
   amounts: [string, number][]
   currency: string
   sub: string
@@ -263,8 +299,17 @@ function Stat({
   return (
     <Card className="p-4 sm:p-5">
       <div className="flex items-center gap-2">
-        <span className={`flex size-7 items-center justify-center rounded-lg ${TONES[tone]}`}>{icon}</span>
-        <p className="text-sm font-medium text-zinc-500">{label}</p>
+        <span className={`flex size-7 shrink-0 items-center justify-center rounded-lg ${TONES[tone]}`}>{icon}</span>
+        <p className="min-w-0 truncate text-sm font-medium text-zinc-500">
+          {shortLabel ? (
+            <>
+              <span className="sm:hidden">{shortLabel}</span>
+              <span className="hidden sm:inline">{label}</span>
+            </>
+          ) : (
+            label
+          )}
+        </p>
       </div>
       <p className="mt-3 truncate text-xl font-semibold tracking-tight text-zinc-900 tabular-nums sm:text-2xl">
         {formatMoney(main[1], main[0])}

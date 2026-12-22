@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
-import { fetchProfile } from '../lib/api'
+import { fetchProfile, prefetchInvoices } from '../lib/api'
 import { errorMessage } from '../lib/supabase'
 import type { BusinessProfile } from '../lib/types'
 import { useAuth } from './AuthProvider'
@@ -32,9 +32,11 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     }
   }, [userId])
 
+  // New user: fetch the invoice list alongside the profile (pages then get it without waiting).
   useEffect(() => {
+    if (userId) prefetchInvoices()
     void reload()
-  }, [reload])
+  }, [reload, userId])
 
   return (
     <ProfileContext.Provider value={{ profile, error, setProfile, reload }}>{children}</ProfileContext.Provider>

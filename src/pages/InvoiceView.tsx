@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import {
-  ArrowLeft, CheckCircle2, Copy, Download, Link2, Mail, Pencil, Printer, Repeat, RotateCcw, Send, Trash2,
+  AlertTriangle, ArrowLeft, BellRing, CheckCircle2, Copy, Download, Link2, Mail, Pencil, Printer, Repeat, RotateCcw, Send, Trash2,
 } from 'lucide-react'
 import {
   clearPayments, deleteInvoice, deletePayment, docDataFromInvoice, duplicateInvoice, getInvoice, listPayments, resetShareLink,
@@ -9,6 +9,8 @@ import {
 } from '../lib/api'
 import { balanceDue, displayStatus, dueLabel, formatDate, formatMoney, todayISO } from '../lib/format'
 import { useUndoableDelete } from '../lib/useUndoableDelete'
+import { useMediaQuery } from '../lib/useMediaQuery'
+import { invoiceEmail, receiptEmail, reminderEmail } from '../lib/emails'
 import { PaymentModal } from '../components/PaymentModal'
 import { downloadPdf, docFileName } from '../lib/pdf'
 import { errorMessage } from '../lib/supabase'
@@ -21,7 +23,7 @@ import { RecurringEditor } from '../components/RecurringEditor'
 import { templateFromInvoice } from '../lib/recurring'
 import type { RecurringInput } from '../lib/types'
 import {
-  Button, buttonClass, Card, ConfirmDialog, cx, ErrorBox, inputClass, DocSkeleton, Modal, StatusBadge,
+  Button, buttonClass, Card, ConfirmDialog, cx, ErrorBox, inputClass, DocSkeleton, Menu, Modal, StatusBadge,
 } from '../components/ui'
 
 export default function InvoiceView({ id }: { id: string }) {
@@ -37,6 +39,7 @@ export default function InvoiceView({ id }: { id: string }) {
   const undoableDelete = useUndoableDelete()
   const [recurringDraft, setRecurringDraft] = useState<RecurringInput | null>(null)
   const [shareOpen, setShareOpen] = useState(false)
+  const wide = useMediaQuery('(min-width: 640px)')
 
   // Paid invoices open as receipts.
   useEffect(() => {
@@ -89,19 +92,22 @@ export default function InvoiceView({ id }: { id: string }) {
     })
 
   const link = shareUrl(inv.share_token)
-  // An email to the client with the share link, as an invoice or as a receipt.
-  const emailTo = (docMode: DocMode) => {
-    if (!inv.client_email) return null
-    const kind = docMode === 'receipt' ? 'Receipt' : 'Invoice'
-    const from = profile.business_name ? ` from ${profile.business_name}` : ''
-    const amount = formatMoney(inv.total, inv.currency)
-    const body =
-      docMode === 'receipt'
-        ? `Hi ${inv.client_name ?? ''},\n\nThank you for your payment of ${amount}. You can view and download the receipt for invoice ${inv.number} here:\n${link}\n\nBest regards,\n${profile.business_name ?? ''}`
-        : `Hi ${inv.client_name ?? ''},\n\nPlease find invoice ${inv.number} for ${amount}${inv.due_date ? `, due ${formatDate(inv.due_date)}` : ''}. You can view and download it here:\n${link}\n\nBest regards,\n${profile.business_name ?? ''}`
-    return `mailto:${encodeURIComponent(inv.client_email)}?subject=${encodeURIComponent(`${kind} ${inv.number}${from}`)}&body=${encodeURIComponent(body)}`
+  const overdue = status === 'overdue'
+  // Emails to the client open in the user's mail app, ready to send (src/lib/emails.ts).
+  const invoiceMail = inv.status === 'unpaid' ? invoiceEmail(inv, profile) : null
+  const reminderMail = inv.status === 'unpaid' ? reminderEmail(inv, profile) : null
+  const receiptMail = paid ? receiptEmail(inv, profile) : null
+  const downloadThisPdf = () => run('pdf', () => downloadPdf(data, profile, effectiveMode))
+  const duplicate = () =>
+    run('dup', async () => {
+      const newId = await duplicateInvoice(inv)
+      toast.success('Copied as a new draft.')
+      navigate(`/invoices/${newId}/edit`)
+    })
+  const remove = () => {
+    undoableDelete({ ids: [inv.id], message: `${inv.number} deleted.`, run: () => deleteInvoice(inv.id) })
+    navigate('/invoices', { replace: true })
   }
-  const mailto = inv.status === 'draft' ? null : emailTo(effectiveMode)
 
   return (
     <>
@@ -111,7 +117,7 @@ export default function InvoiceView({ id }: { id: string }) {
         </Link>
 
         <div className="mb-5 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-          <div>
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-3">
               <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">{inv.number}</h1>
               <StatusBadge status={status} />
@@ -121,75 +127,96 @@ export default function InvoiceView({ id }: { id: string }) {
                 </Link>
               )}
             </div>
-            <p className="mt-1 text-sm text-zinc-500">
+            <p className="mt-1 truncate text-sm text-zinc-500">
               {inv.client_name || 'No client'} · {money(inv.total)}
               {partial && <> · <span className="font-medium text-zinc-700">{money(owed)} owed</span></>} · {dueLabel(inv)}
             </p>
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:flex-nowrap">
+            {/* One main action, for where this invoice is in its life. */}
             {inv.status === 'draft' && (
               <Button variant="primary" loading={busy === 'status'}
                 onClick={() => patchStatus({ status: 'unpaid' }, 'Marked as sent. Now awaiting payment.')}>
                 <Send className="size-4" /> Mark as sent
               </Button>
             )}
-            {inv.status !== 'paid' && (
+            {inv.status === 'unpaid' && (
               <Button variant="success" onClick={() => setPayOpen(true)}>
                 <CheckCircle2 className="size-4" /> Record payment
               </Button>
             )}
-            <Button variant="secondary" loading={busy === 'pdf'}
-              onClick={() => run('pdf', () => downloadPdf(data, profile, effectiveMode))}>
-              <Download className="size-4" /> PDF
-            </Button>
-            <Button variant="secondary" onClick={() => window.print()}>
-              <Printer className="size-4" /> Print
-            </Button>
-            {mailto && (
-              <a href={mailto} className={buttonClass('secondary')}>
+            {receiptMail && (
+              <a href={receiptMail} className={buttonClass('primary')}>
+                <Send className="size-4" /> Send receipt
+              </a>
+            )}
+
+            {/* Then the everyday actions; PDF, Share and Edit move into the menu on phones. */}
+            {/* Overdue: the reminder lives in the banner below. */}
+            {!overdue && invoiceMail && (
+              <a href={invoiceMail} className={buttonClass('secondary')}>
                 <Mail className="size-4" /> Email
               </a>
             )}
-            <Button
-              variant="secondary"
-              disabled={inv.status === 'draft'}
-              title={inv.status === 'draft' ? 'Mark as sent first to share a link' : 'Get a link your client can open'}
-              onClick={() => setShareOpen(true)}
-            >
-              <Link2 className="size-4" /> Share
+            <Button variant="secondary" className="max-sm:hidden" loading={busy === 'pdf'} onClick={downloadThisPdf}>
+              <Download className="size-4" /> PDF
             </Button>
-            <Link to={`/invoices/${inv.id}/edit`} className={buttonClass('secondary')}>
-              <Pencil className="size-4" /> Edit
-            </Link>
-            <Button variant="secondary" loading={busy === 'dup'} title="Duplicate as a new draft"
-              onClick={() =>
-                run('dup', async () => {
-                  const newId = await duplicateInvoice(inv)
-                  toast.success('Copied as a new draft.')
-                  navigate(`/invoices/${newId}/edit`)
-                })
-              }>
-              <Copy className="size-4" /> Duplicate
-            </Button>
-            {!inv.recurring_id && (
-              <Button variant="secondary" title="Create this invoice automatically every month"
-                onClick={() => setRecurringDraft(templateFromInvoice(inv, todayISO()))}>
-                <Repeat className="size-4" /> Make recurring
+            {inv.status !== 'draft' && (
+              <Button variant="secondary" className="max-sm:hidden" title="Get a link your client can open"
+                onClick={() => setShareOpen(true)}>
+                <Link2 className="size-4" /> Share
               </Button>
             )}
-            <Button
-              variant="ghost"
-              className="text-red-600 hover:bg-red-50 hover:text-red-700"
-              onClick={() => {
-                undoableDelete({ ids: [inv.id], message: `${inv.number} deleted.`, run: () => deleteInvoice(inv.id) })
-                navigate('/invoices', { replace: true })
-              }}
-            >
-              <Trash2 className="size-4" /> Delete
-            </Button>
+            <Link to={`/invoices/${inv.id}/edit`} className={buttonClass('secondary', 'md', 'max-sm:hidden')}>
+              <Pencil className="size-4" /> Edit
+            </Link>
+            <Menu
+              asButton
+              label="More actions"
+              items={[
+                { label: 'Download PDF', icon: <Download className="size-4" />, onClick: downloadThisPdf, hidden: wide },
+                {
+                  label: 'Share link',
+                  icon: <Link2 className="size-4" />,
+                  onClick: () => setShareOpen(true),
+                  hidden: wide || inv.status === 'draft',
+                },
+                { label: 'Edit', icon: <Pencil className="size-4" />, onClick: () => navigate(`/invoices/${inv.id}/edit`), hidden: wide },
+                { label: 'Print', icon: <Printer className="size-4" />, onClick: () => window.print() },
+                { label: 'Duplicate as draft', icon: <Copy className="size-4" />, onClick: duplicate },
+                {
+                  label: 'Make recurring',
+                  icon: <Repeat className="size-4" />,
+                  onClick: () => setRecurringDraft(templateFromInvoice(inv, todayISO())),
+                  hidden: !!inv.recurring_id,
+                },
+                { label: 'Delete', icon: <Trash2 className="size-4" />, onClick: remove, danger: true },
+              ]}
+            />
           </div>
         </div>
+
+        {overdue && (
+          <div role="status" className="mb-5 flex flex-col gap-3 rounded-xl bg-red-50 p-4 ring-1 ring-red-200 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-red-800">
+              <AlertTriangle className="mr-1.5 inline size-4 -translate-y-px" />
+              <strong className="font-semibold">{dueLabel(inv)}</strong> · {money(owed)} owed.
+              {inv.client_email ? ' A friendly reminder usually does it.' : ' Add the client’s email to send a reminder.'}
+            </p>
+            <div className="flex shrink-0 items-center gap-2">
+              {reminderMail ? (
+                <a href={reminderMail} className={buttonClass('secondary', 'sm')}>
+                  <BellRing className="size-4" /> Send reminder
+                </a>
+              ) : (
+                <Link to={`/invoices/${inv.id}/edit`} className={buttonClass('secondary', 'sm')}>
+                  <Pencil className="size-4" /> Add email
+                </Link>
+              )}
+            </div>
+          </div>
+        )}
 
         {paid && (
           <div className="mb-5 flex flex-col gap-3 rounded-xl bg-emerald-50 p-4 ring-1 ring-emerald-200 sm:flex-row sm:items-center sm:justify-between">
@@ -267,8 +294,8 @@ export default function InvoiceView({ id }: { id: string }) {
         }}
         // Already on the invoice: offer to email the receipt instead of a link back here.
         successAction={(paidInFull) => {
-          const receiptMail = paidInFull ? emailTo('receipt') : null
-          return receiptMail ? { label: 'Send receipt', onClick: () => window.location.assign(receiptMail) } : undefined
+          const mail = paidInFull ? receiptEmail(inv, profile) : null
+          return mail ? { label: 'Send receipt', onClick: () => window.location.assign(mail) } : undefined
         }}
       />
 

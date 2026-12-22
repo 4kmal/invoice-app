@@ -538,7 +538,18 @@ export interface MenuItem {
 }
 
 /** A ⋯ button that opens a small list of actions. */
-export function Menu({ items, label = 'More actions', className }: { items: MenuItem[]; label?: string; className?: string }) {
+export function Menu({
+  items,
+  label = 'More actions',
+  className,
+  asButton,
+}: {
+  items: MenuItem[]
+  label?: string
+  className?: string
+  /** Style the trigger like a secondary button (for toolbars), not a faint row icon. */
+  asButton?: boolean
+}) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -566,11 +577,15 @@ export function Menu({ items, label = 'More actions', className }: { items: Menu
           e.stopPropagation()
           setOpen((o) => !o)
         }}
-        className={cx(
-          'relative flex size-8 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700',
-          focusRing,
-          touchTarget,
-        )}
+        className={
+          asButton
+            ? buttonClass('secondary', 'md', 'px-2.5')
+            : cx(
+                'relative flex size-8 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700',
+                focusRing,
+                touchTarget,
+              )
+        }
       >
         <MoreHorizontal className="size-4" />
       </button>

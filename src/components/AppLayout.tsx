@@ -1,12 +1,12 @@
 import type { ReactNode } from 'react'
 import { NavLink, Link, Outlet, Navigate, useLocation } from 'react-router'
 import { LayoutDashboard, FileText, Users, Settings, Plus, LogOut, ChartColumn, Moon, Sun } from 'lucide-react'
-import { useAuth } from '../context/AuthProvider'
+import { useAuth, wasSignedIn } from '../context/AuthProvider'
 import { useProfile } from '../context/ProfileProvider'
 import { useTheme } from '../context/ThemeProvider'
 import { SambalLogo } from './SambalLogo'
 import { GlobalShortcuts } from './Shortcuts'
-import { buttonClass, cx, ErrorBox, PageLoader } from './ui'
+import { buttonClass, cx, ErrorBox, PageLoader, Skeleton, StatSkeleton } from './ui'
 
 const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -51,15 +51,26 @@ export function AppLayout({ signedOutHome }: { signedOutHome?: ReactNode }) {
   const { profile, error, reload } = useProfile()
   const location = useLocation()
 
-  if (loading) return <PageLoader />
+  // While the session is checked: people who were signed in last time see the app's frame with placeholders
+  // (no blank spinner); first-time visitors see a spinner, so the landing page doesn't flash an app frame.
+  if (loading) return wasSignedIn() ? <Shell><StatSkeleton /></Shell> : <PageLoader />
   if (!user) {
     if (location.pathname === '/' && signedOutHome) return signedOutHome
     return <Navigate to="/login" replace state={{ from: location.pathname }} />
   }
 
   return (
+    <Shell email={user.email} onSignOut={() => void signOut()}>
+      {error ? <ErrorBox message={error} onRetry={() => void reload()} /> : profile ? <Outlet /> : <StatSkeleton />}
+    </Shell>
+  )
+}
+
+/** Sidebar on desktop, top bar + bottom tabs on phones. Without `email` (still loading) the account area is a placeholder. */
+function Shell({ email, onSignOut, children }: { email?: string; onSignOut?: () => void; children: ReactNode }) {
+  return (
     <div className="min-h-dvh bg-zinc-50 print:bg-white">
-      <GlobalShortcuts />
+      {email && <GlobalShortcuts />}
       {/* Desktop sidebar */}
       <aside className="fixed inset-y-0 left-0 hidden w-60 flex-col border-r border-zinc-200 bg-surface px-4 py-5 lg:flex print:hidden">
         <Link to="/" className="px-2">
@@ -90,12 +101,17 @@ export function AppLayout({ signedOutHome }: { signedOutHome?: ReactNode }) {
           Press <kbd className="rounded bg-zinc-100 px-1 font-mono ring-1 ring-zinc-200 ring-inset">?</kbd> for shortcuts
         </p>
         <div className="border-t border-zinc-100 pt-4">
-          <p className="truncate px-2 text-xs text-zinc-500" title={user.email}>
-            {user.email}
-          </p>
+          {email ? (
+            <p className="truncate px-2 text-xs text-zinc-500" title={email}>
+              {email}
+            </p>
+          ) : (
+            <Skeleton className="mx-2 h-3 w-36" />
+          )}
           <div className="mt-2 flex items-center gap-1">
             <button
-              onClick={() => void signOut()}
+              onClick={onSignOut}
+              disabled={!onSignOut}
               className="flex flex-1 items-center gap-3 rounded-lg px-2 py-2 text-sm text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 pointer-coarse:min-h-11"
             >
               <LogOut className="size-4" /> Sign out
@@ -120,13 +136,7 @@ export function AppLayout({ signedOutHome }: { signedOutHome?: ReactNode }) {
 
       <main className="px-4 pt-6 pb-28 sm:px-6 lg:ml-60 lg:px-10 lg:pt-10 lg:pb-12 print:m-0 print:p-0">
         <div className="mx-auto max-w-6xl print:max-w-none">
-          {error ? (
-            <ErrorBox message={error} onRetry={() => void reload()} />
-          ) : profile ? (
-            <Outlet />
-          ) : (
-            <PageLoader />
-          )}
+          {children}
         </div>
       </main>
 

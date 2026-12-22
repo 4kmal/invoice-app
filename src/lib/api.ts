@@ -120,9 +120,31 @@ export async function deleteClient(id: string): Promise<void> {
 // ---------------------------------------------------------------------------
 
 const SUMMARY_COLUMNS =
-  'id, number, status, issue_date, due_date, currency, total, client_id, client_name, client_company, paid_at, created_at, recurring_id, amount_paid, share_token'
+  'id, number, status, issue_date, due_date, currency, total, client_id, client_name, client_company, paid_at, created_at, recurring_id, amount_paid, share_token, client_email'
+
+// The invoice list can start loading as soon as we know who is signed in, alongside the profile
+// (ProfileProvider), instead of after it. The first listInvoices() call within 10 s takes that result.
+let invoicesPrefetch: { at: number; promise: Promise<InvoiceSummary[]> } | null = null
+
+export function prefetchInvoices(): void {
+  if (invoicesPrefetch && Date.now() - invoicesPrefetch.at < 10_000) return
+  const promise = fetchInvoices()
+  promise.catch(() => {}) // a failure surfaces when the page asks for the list
+  invoicesPrefetch = { at: Date.now(), promise }
+}
+
+export function clearInvoicesPrefetch(): void {
+  invoicesPrefetch = null
+}
 
 export async function listInvoices(): Promise<InvoiceSummary[]> {
+  const pre = invoicesPrefetch
+  invoicesPrefetch = null
+  if (pre && Date.now() - pre.at < 10_000) return pre.promise
+  return fetchInvoices()
+}
+
+async function fetchInvoices(): Promise<InvoiceSummary[]> {
   const { data, error } = await supabase
     .from('invoices')
     .select(SUMMARY_COLUMNS)

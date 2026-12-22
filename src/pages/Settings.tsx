@@ -5,12 +5,17 @@ import { PAYMENT_LOGOS } from '../lib/branding'
 import { PAYMENT_LOGO_URLS } from '../lib/paymentLogoUrls'
 import { allCurrencies, COMMON_CURRENCIES, currencyName } from '../lib/format'
 import { fileToLogoDataUrl } from '../lib/image'
-import { errorMessage, supabase } from '../lib/supabase'
+import { errorMessage } from '../lib/supabase'
+import { authClient, authErrorMessage } from '../lib/authClient'
 import type { BusinessProfile } from '../lib/types'
+import { ACCENT_PRESETS, invoiceTheme, isHexColor, LAYOUTS, type InvoiceLayout } from '../lib/invoiceTheme'
+import { sampleDoc } from '../lib/sampleInvoice'
+import { InvoiceDocument, PaperPreview } from '../components/InvoiceDocument'
 import { useAuth } from '../context/AuthProvider'
 import { useLoadedProfile, useProfile } from '../context/ProfileProvider'
 import { useToast } from '../context/ToastProvider'
 import { NotificationsSection } from '../components/NotificationsSection'
+import { DataSection } from '../components/DataSection'
 import { SambalLogo } from '../components/SambalLogo'
 import { useTheme, type ThemeChoice } from '../context/ThemeProvider'
 import { Button, Card, cx, Field, inputClass, PageHeader, PasswordInput, RichTextarea, Toggle } from '../components/ui'
@@ -164,6 +169,16 @@ export default function Settings() {
           />
         </Section>
 
+        <Section title="Invoice design" description="Colour and layout of your invoices, receipts, PDFs and share links. Saved with your settings.">
+          <InvoiceDesign
+            accent={form.invoice_accent}
+            layout={form.invoice_layout}
+            onAccent={(v) => set('invoice_accent', v)}
+            onLayout={(v) => set('invoice_layout', v)}
+            profile={{ ...profile, ...form }}
+          />
+        </Section>
+
         <Section title="Invoice defaults" description="Pre-filled on every new invoice. You can still change them per invoice.">
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <Field label="Currency" className="sm:col-span-2">
@@ -253,6 +268,10 @@ export default function Settings() {
 
         <Section title="Notifications" description="Telegram alerts for you and automatic payment reminders for clients. Changes save instantly.">
           <NotificationsSection userId={profile.user_id} />
+        </Section>
+
+        <Section title="Data" description="Back up everything, restore from a backup, or move clients in and out with a spreadsheet.">
+          <DataSection />
         </Section>
 
         <Section title="Account" description={`Signed in as ${user?.email ?? ''}`}>
@@ -389,6 +408,151 @@ function AppearanceSettings() {
   )
 }
 
+function InvoiceDesign({
+  accent,
+  layout,
+  onAccent,
+  onLayout,
+  profile,
+}: {
+  accent: string
+  layout: InvoiceLayout
+  onAccent: (hex: string) => void
+  onLayout: (l: InvoiceLayout) => void
+  profile: BusinessProfile
+}) {
+  const [custom, setCustom] = useState(accent)
+  const current = invoiceTheme({ invoice_accent: accent, invoice_layout: layout })
+  const preset = ACCENT_PRESETS.some((p) => p.hex === current.accent)
+  return (
+    <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_16rem]">
+      <div className="space-y-5">
+        <fieldset>
+          <legend className="mb-1.5 text-sm font-medium text-zinc-700">Accent colour</legend>
+          <div className="flex flex-wrap items-center gap-2">
+            {ACCENT_PRESETS.map((p) => {
+              const on = current.accent === p.hex
+              return (
+                <button
+                  key={p.hex}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  aria-label={p.name}
+                  title={p.name}
+                  onClick={() => {
+                    onAccent(p.hex)
+                    setCustom(p.hex)
+                  }}
+                  className={cx(
+                    'flex size-8 items-center justify-center rounded-full ring-offset-2 ring-offset-surface',
+                    on ? 'ring-2 ring-zinc-900' : 'hover:ring-2 hover:ring-zinc-300',
+                  )}
+                  style={{ background: p.hex }}
+                >
+                  {on && <Check className="size-4 text-white" />}
+                </button>
+              )
+            })}
+            <label
+              className={cx(
+                'flex h-8 items-center gap-2 rounded-full py-1 pr-3 pl-1 text-xs text-zinc-600 ring-1',
+                preset ? 'ring-zinc-200' : 'ring-2 ring-zinc-900',
+              )}
+            >
+              <input
+                type="color"
+                value={current.accent}
+                onChange={(e) => {
+                  onAccent(e.target.value)
+                  setCustom(e.target.value)
+                }}
+                className="size-6 cursor-pointer rounded-full border-0 bg-transparent p-0"
+                aria-label="Custom colour"
+              />
+              <input
+                value={custom}
+                onChange={(e) => {
+                  setCustom(e.target.value)
+                  if (isHexColor(e.target.value)) onAccent(e.target.value)
+                }}
+                className="w-16 bg-transparent font-mono text-xs text-zinc-700 outline-none"
+                aria-label="Custom colour hex code"
+                spellCheck={false}
+              />
+            </label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend className="mb-1.5 text-sm font-medium text-zinc-700">Layout</legend>
+          <div role="radiogroup" aria-label="Layout" className="grid grid-cols-3 gap-2">
+            {LAYOUTS.map((l) => {
+              const on = current.layout === l.key
+              return (
+                <button
+                  key={l.key}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  onClick={() => onLayout(l.key)}
+                  className={cx(
+                    'flex flex-col items-start gap-2 rounded-lg bg-surface p-2.5 text-left ring-1 transition',
+                    on ? 'ring-2 ring-indigo-600' : 'ring-zinc-200 hover:ring-zinc-300',
+                  )}
+                >
+                  <LayoutThumb layout={l.key} accent={current.accent} />
+                  <span>
+                    <span className="block text-sm font-medium text-zinc-900">{l.label}</span>
+                    <span className="hidden text-xs text-zinc-500 sm:block">{l.description}</span>
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        </fieldset>
+      </div>
+      <div>
+        <p className="mb-1.5 text-sm font-medium text-zinc-700">Preview</p>
+        <PaperPreview>
+          <InvoiceDocument
+            data={sampleDoc(false)}
+            profile={{ ...profile, invoice_accent: current.accent, invoice_layout: current.layout }}
+            mode="invoice"
+          />
+        </PaperPreview>
+      </div>
+    </div>
+  )
+}
+
+/** A tiny sketch of each layout for the picker. */
+function LayoutThumb({ layout, accent }: { layout: InvoiceLayout; accent: string }) {
+  const bar = 'h-1 rounded-full bg-zinc-200'
+  return (
+    <span aria-hidden className="flex h-16 w-full flex-col gap-1 overflow-hidden rounded-md bg-white p-2 ring-1 ring-zinc-200">
+      {layout === 'bold' ? (
+        <span className="-mx-2 -mt-2 mb-0.5 flex h-4 items-center justify-end px-2" style={{ background: accent }}>
+          <span className="h-1.5 w-6 rounded-full bg-white/80" />
+        </span>
+      ) : (
+        <span className="flex justify-end">
+          <span className={cx('h-1.5 w-6 rounded-full', layout === 'minimal' && 'opacity-60')} style={{ background: accent }} />
+        </span>
+      )}
+      <span className={cx(bar, 'w-1/2')} />
+      {layout === 'classic' && <span className="h-px bg-zinc-300" />}
+      <span className={cx(bar, 'w-full')} />
+      <span className={cx(bar, 'w-5/6')} />
+      <span className="mt-auto flex justify-end">
+        <span
+          className={cx('h-1.5 w-8 rounded-full', layout !== 'bold' && 'bg-zinc-400')}
+          style={layout === 'bold' ? { background: accent } : undefined}
+        />
+      </span>
+    </span>
+  )
+}
+
 function Section({ title, description, children }: { title: string; description: string; children: ReactNode }) {
   return (
     <Card className="grid gap-6 p-5 lg:grid-cols-[16rem_minmax(0,1fr)] lg:p-6">
@@ -403,34 +567,41 @@ function Section({ title, description, children }: { title: string; description:
 
 function PasswordChange() {
   const toast = useToast()
+  const [current, setCurrent] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
 
   async function change() {
     if (password.length < 8) return toast.error('Use at least 8 characters.')
     setBusy(true)
-    try {
-      const { error } = await supabase.auth.updateUser({ password })
-      if (error) throw error
-      setPassword('')
-      toast.success('Password changed.')
-    } catch (err) {
-      toast.error(errorMessage(err))
-    } finally {
-      setBusy(false)
-    }
+    const { error } = await authClient.changePassword({
+      currentPassword: current,
+      newPassword: password,
+      revokeOtherSessions: true,
+    })
+    setBusy(false)
+    if (error) return toast.error(authErrorMessage(error))
+    setCurrent('')
+    setPassword('')
+    toast.success('Password changed. Other devices were signed out.')
   }
 
   return (
     <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+      <Field label="Current password" className="flex-1">
+        {(id) => (
+          <PasswordInput id={id} autoComplete="current-password" value={current}
+            onChange={(e) => setCurrent(e.target.value)} className={inputClass} />
+        )}
+      </Field>
       <Field label="New password" className="flex-1">
         {(id) => (
           <PasswordInput id={id} autoComplete="new-password" value={password}
             onChange={(e) => setPassword(e.target.value)} className={inputClass} />
         )}
       </Field>
-      <Button variant="secondary" loading={busy} onClick={change} disabled={!password}>
-        Change password
+      <Button variant="secondary" loading={busy} onClick={change} disabled={!current || !password}>
+        {busy ? 'Changing…' : 'Change password'}
       </Button>
     </div>
   )

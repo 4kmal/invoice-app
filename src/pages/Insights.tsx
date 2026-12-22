@@ -15,7 +15,7 @@ import { VIZ } from '../lib/viz'
 import type { BusinessProfile, InvoiceSummary, RecurringTemplate } from '../lib/types'
 import { projectedRuns } from '../lib/recurring'
 import { useLoadedProfile } from '../context/ProfileProvider'
-import { Card, cx, ErrorBox, Field, inputClass, PageHeader, PageLoader } from '../components/ui'
+import { Card, cx, ErrorBox, Field, inputClass, PageHeader, StatSkeleton } from '../components/ui'
 
 const RANGES = [6, 12, 24] as const
 
@@ -25,7 +25,7 @@ export default function Insights() {
     () => Promise.all([listInvoices(), listRecurring()]).then(([invoices, templates]) => ({ invoices, templates })),
     [],
   )
-  if (loading && !data) return <PageLoader />
+  if (loading && !data) return <StatSkeleton />
   if (error) return <ErrorBox message={error} onRetry={reload} />
   return <InsightsView invoices={data?.invoices ?? []} templates={data?.templates ?? []} profile={profile} />
 }

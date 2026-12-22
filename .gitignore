@@ -10,3 +10,7 @@ dist
 .idea
 .claude/settings.local.json
 exports/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+repo-reference/

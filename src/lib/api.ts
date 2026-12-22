@@ -1,5 +1,6 @@
 import { supabase } from './supabase'
 import { guessCurrency, todayISO, addDaysISO, daysBetween } from './format'
+import { round2, splitDescription } from './totals'
 import type {
   BusinessProfile,
   Client,
@@ -11,6 +12,8 @@ import type {
   InvoiceWithItems,
   LineItem,
   NotificationPrefs,
+  Payment,
+  PaymentInput,
   NotificationSettings,
   RecurringInput,
   RecurringTemplate,
@@ -91,6 +94,13 @@ export async function saveClient(input: ClientInput): Promise<Client> {
     phone: input.phone?.trim() || null,
     address: input.address?.trim() || null,
     notes: input.notes?.trim() || null,
+    // Only sent when the form includes them, so older callers don't wipe a client's defaults.
+    ...('default_currency' in input && {
+      default_currency: input.default_currency || null,
+      default_tax_label: input.default_tax_label?.trim() || null,
+      default_tax_rate: input.default_tax_rate ?? null,
+      default_due_days: input.default_due_days ?? null,
+    }),
   }
   const query = input.id
     ? supabase.from('clients').update(payload).eq('id', input.id)
@@ -110,7 +120,7 @@ export async function deleteClient(id: string): Promise<void> {
 // ---------------------------------------------------------------------------
 
 const SUMMARY_COLUMNS =
-  'id, number, status, issue_date, due_date, currency, total, client_id, client_name, client_company, paid_at, created_at, recurring_id'
+  'id, number, status, issue_date, due_date, currency, total, client_id, client_name, client_company, paid_at, created_at, recurring_id, amount_paid, share_token'
 
 export async function listInvoices(): Promise<InvoiceSummary[]> {
   const { data, error } = await supabase
@@ -153,6 +163,42 @@ export async function getInvoice(id: string): Promise<InvoiceWithItems> {
   return data as InvoiceWithItems
 }
 
+export interface ItemSuggestion {
+  /** Full description from the most recent use (title + detail lines). */
+  description: string
+  title: string
+  /** Latest rate per currency. */
+  rates: Record<string, number>
+  uses: number
+  lastUsed: string
+}
+
+/** Past line items, grouped by their first line, most used and recent first. */
+export async function listItemHistory(): Promise<ItemSuggestion[]> {
+  const { data, error } = await supabase
+    .from('invoice_items')
+    .select('description, unit_price, invoices!inner(issue_date, currency)')
+    .order('invoices(issue_date)', { ascending: false })
+    .limit(1000)
+  check(error)
+  type Row = { description: string; unit_price: number; invoices: { issue_date: string; currency: string } }
+  const rows = ((data ?? []) as unknown as Row[]).slice().sort((a, b) => b.invoices.issue_date.localeCompare(a.invoices.issue_date))
+  const groups = new Map<string, ItemSuggestion>()
+  for (const r of rows) {
+    const [title] = splitDescription(r.description)
+    if (!title) continue
+    const key = title.toLowerCase()
+    let g = groups.get(key)
+    if (!g) {
+      g = { description: r.description, title, rates: {}, uses: 0, lastUsed: r.invoices.issue_date }
+      groups.set(key, g)
+    }
+    g.uses++
+    if (!(r.invoices.currency in g.rates)) g.rates[r.invoices.currency] = Number(r.unit_price)
+  }
+  return [...groups.values()].sort((a, b) => b.uses - a.uses || b.lastUsed.localeCompare(a.lastUsed))
+}
+
 export async function saveInvoice(draft: InvoiceDraft, items: LineItem[]): Promise<string> {
   const { data, error } = await supabase.rpc('save_invoice', {
     p_invoice: draft,
@@ -173,6 +219,77 @@ export async function updateInvoice(
 export async function deleteInvoice(id: string): Promise<void> {
   const { error } = await supabase.from('invoices').delete().eq('id', id)
   check(error)
+}
+
+export async function deleteInvoices(ids: string[]): Promise<void> {
+  if (!ids.length) return
+  const { error } = await supabase.from('invoices').delete().in('id', ids)
+  check(error)
+}
+
+/** Drafts → sent (unpaid). Other statuses are left alone. */
+export async function markInvoicesSent(ids: string[]): Promise<void> {
+  if (!ids.length) return
+  const { error } = await supabase.from('invoices').update({ status: 'unpaid' }).in('id', ids).eq('status', 'draft')
+  check(error)
+}
+
+// ---------------------------------------------------------------------------
+// Payments (the database keeps invoices.amount_paid / status / paid_at in step)
+// ---------------------------------------------------------------------------
+
+export async function listPayments(invoiceId: string): Promise<Payment[]> {
+  const { data, error } = await supabase
+    .from('payments')
+    .select('id, invoice_id, amount, paid_on, method, reference, created_at')
+    .eq('invoice_id', invoiceId)
+    .order('paid_on')
+    .order('created_at')
+  check(error)
+  return (data ?? []) as Payment[]
+}
+
+export async function addPayment(input: PaymentInput): Promise<void> {
+  const { error } = await supabase.from('payments').insert({
+    invoice_id: input.invoice_id,
+    amount: round2(Number(input.amount)),
+    paid_on: input.paid_on,
+    method: input.method?.trim() || null,
+    reference: input.reference?.trim() || null,
+  })
+  check(error)
+}
+
+export async function addPayments(inputs: PaymentInput[]): Promise<void> {
+  if (!inputs.length) return
+  const { error } = await supabase.from('payments').insert(
+    inputs.map((p) => ({
+      invoice_id: p.invoice_id,
+      amount: round2(Number(p.amount)),
+      paid_on: p.paid_on,
+      method: p.method?.trim() || null,
+      reference: p.reference?.trim() || null,
+    })),
+  )
+  check(error)
+}
+
+export async function deletePayment(id: string): Promise<void> {
+  const { error } = await supabase.from('payments').delete().eq('id', id)
+  check(error)
+}
+
+/** "Mark as unpaid": removes every payment, which reopens the invoice. */
+export async function clearPayments(invoiceId: string): Promise<void> {
+  const { error } = await supabase.from('payments').delete().eq('invoice_id', invoiceId)
+  check(error)
+  // An invoice marked paid without payment rows (shouldn't exist after the backfill) is reopened directly.
+  const { error: e2 } = await supabase
+    .from('invoices')
+    .update({ status: 'unpaid', paid_at: null, payment_method: null, payment_reference: null })
+    .eq('id', invoiceId)
+    .eq('status', 'paid')
+  check(e2)
 }
 
 // ---------------------------------------------------------------------------
@@ -361,6 +478,7 @@ export function docDataFromInvoice(inv: InvoiceWithItems): DocData {
   const { id: _id, client_id: _client, ...rest } = draftFromInvoice(inv)
   return {
     ...rest,
+    amount_paid: Number(inv.amount_paid) || 0,
     items: inv.invoice_items.map((i) => ({
       description: i.description,
       quantity: Number(i.quantity),

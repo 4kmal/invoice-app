@@ -49,7 +49,10 @@ function SharedView({ shared }: { shared: Shared }) {
               {paid ? 'Receipt' : 'Invoice'} {data.number} from {from}
             </p>
             <p className="text-xs text-zinc-500">
-              {formatMoney(total, data.currency)} · {paid ? 'Paid. Thank you!' : data.due_date ? `Due ${formatDate(data.due_date)}` : 'Due on receipt'}
+              {!paid && Number(data.amount_paid) > 0
+                ? `${formatMoney(Math.max(total - Number(data.amount_paid), 0), data.currency)} still owed of ${formatMoney(total, data.currency)}`
+                : formatMoney(total, data.currency)}{' '}
+              · {paid ? 'Paid. Thank you!' : data.due_date ? `Due ${formatDate(data.due_date)}` : 'Due on receipt'}
             </p>
           </div>
           <div className="flex gap-2">

@@ -2,14 +2,15 @@
 // Everything works in ONE currency at a time (amounts in different currencies are never added).
 // Dates are plain YYYY-MM-DD strings compared lexically, like the rest of the app.
 
-import { addDaysISO, daysBetween, parseISODate } from './format'
+import { addDaysISO, balanceDue, daysBetween, parseISODate } from './format'
 import { round2 } from './totals'
 import type { Client, InvoiceSummary } from './types'
 
 type Inv = Pick<
   InvoiceSummary,
   'id' | 'number' | 'status' | 'issue_date' | 'due_date' | 'paid_at' | 'currency' | 'total' | 'client_id' | 'client_name' | 'client_company'
->
+> &
+  Partial<Pick<InvoiceSummary, 'amount_paid'>>
 
 // ---------------------------------------------------------------------------
 // Months
@@ -179,7 +180,7 @@ export function agingBuckets(invoices: Inv[], today: string, currency: string): 
     if (inv.status !== 'unpaid' || inv.currency !== currency) continue
     const over = daysBetween(inv.due_date ?? inv.issue_date, today)
     const b = over <= 0 ? buckets[0] : over <= 30 ? buckets[1] : over <= 60 ? buckets[2] : buckets[3]
-    b.amount += Number(inv.total)
+    b.amount += balanceDue(inv)
     b.count++
   }
   for (const b of buckets) b.amount = round2(b.amount)
@@ -229,7 +230,7 @@ export function cashForecast(
       id: inv.id,
       label: inv.number,
       client: inv.client_name || 'No client',
-      amount: Number(inv.total),
+      amount: balanceDue(inv),
       dueDate: due,
       expectedDate: shifted,
       overdue,
@@ -350,7 +351,7 @@ export function clientHealth(clients: Pick<Client, 'id'>[], invoices: Inv[], tod
     const b = behaviour.get(c.id)
     out.set(c.id, {
       lifetimeReceived: round2(inCur.filter((i) => i.status === 'paid').reduce((s, i) => s + Number(i.total), 0)),
-      outstanding: round2(inCur.filter((i) => i.status === 'unpaid').reduce((s, i) => s + Number(i.total), 0)),
+      outstanding: round2(inCur.filter((i) => i.status === 'unpaid').reduce((s, i) => s + balanceDue(i), 0)),
       invoiceCount: sent.length,
       lastInvoiced,
       avgDaysLate: b ? b.avgDaysLate : null,

@@ -1,12 +1,32 @@
-// Cloudflare Workers static-assets deploy for the Vite build output.
-// "single-page-application" serves index.html for unknown paths so
+// Cloudflare Worker: serves the Vite build (dist/) and runs Better Auth + the Supabase token
+// endpoint under /api/*. "single-page-application" serves index.html for unknown paths so
 // client-side routes like /invoices/123 work on refresh.
+// Secrets (npx wrangler secret put â€¦): BETTER_AUTH_SECRET, GOOGLE_CLIENT_SECRET, SUPABASE_JWT_SECRET, RESEND_API_KEY.
+// Local dev reads the same names, plus the Hyperdrive connection string, from .dev.vars (gitignored).
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "invoice-app",
+  // Iamaleep@gmail.com's Account (wrangler can see several accounts)
+  "account_id": "73138007ecb740aea99f9c99bb2a2705",
+  "main": "worker/index.ts",
   "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
   "assets": {
     "directory": "./dist",
-    "not_found_handling": "single-page-application"
-  }
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "hyperdrive": [
+    {
+      "binding": "DB",
+      // npx wrangler hyperdrive create invoice-app-db --connection-string="postgresql://â€¦"
+      "id": "aba26648f8e1441499f2247728ccf2dd"
+    }
+  ],
+  "vars": {
+    "APP_URL": "https://invoice-app.iamaleep.workers.dev",
+    "GOOGLE_CLIENT_ID": "734002060225-218tsmodbec8d8mkjg3hlenqktbfiuen.apps.googleusercontent.com",
+    "EMAIL_FROM": "Invoices <invoices@exepert.com>"
+  },
+  "observability": { "enabled": true }
 }

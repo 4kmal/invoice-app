@@ -8,8 +8,67 @@
 -- Tables
 -- ---------------------------------------------------------------------------
 
+-- Better Auth (worker/auth.ts) users and sessions. Every user_id below references ba_user.
+-- Existing projects that used Supabase Auth: run supabase/migrations/better-auth.sql once.
+create table if not exists public.ba_user (
+  id               uuid primary key default gen_random_uuid(),
+  name             text not null,
+  email            text not null unique,
+  "emailVerified"  boolean not null default false,
+  image            text,
+  "createdAt"      timestamptz not null default now(),
+  "updatedAt"      timestamptz not null default now()
+);
+
+create table if not exists public.ba_session (
+  id           uuid primary key default gen_random_uuid(),
+  "expiresAt"  timestamptz not null,
+  token        text not null unique,
+  "createdAt"  timestamptz not null default now(),
+  "updatedAt"  timestamptz not null default now(),
+  "ipAddress"  text,
+  "userAgent"  text,
+  "userId"     uuid not null references public.ba_user (id) on delete cascade
+);
+create index if not exists ba_session_user_idx on public.ba_session ("userId");
+
+create table if not exists public.ba_account (
+  id                       uuid primary key default gen_random_uuid(),
+  "accountId"              text not null,
+  "providerId"             text not null,
+  "userId"                 uuid not null references public.ba_user (id) on delete cascade,
+  "accessToken"            text,
+  "refreshToken"           text,
+  "idToken"                text,
+  "accessTokenExpiresAt"   timestamptz,
+  "refreshTokenExpiresAt"  timestamptz,
+  scope                    text,
+  password                 text,
+  "createdAt"              timestamptz not null default now(),
+  "updatedAt"              timestamptz not null default now()
+);
+create index if not exists ba_account_user_idx on public.ba_account ("userId");
+create unique index if not exists ba_account_provider_idx on public.ba_account ("providerId", "accountId");
+
+create table if not exists public.ba_verification (
+  id           uuid primary key default gen_random_uuid(),
+  identifier   text not null,
+  value        text not null,
+  "expiresAt"  timestamptz not null,
+  "createdAt"  timestamptz not null default now(),
+  "updatedAt"  timestamptz not null default now()
+);
+create index if not exists ba_verification_identifier_idx on public.ba_verification (identifier);
+
+-- Only the Worker (through Hyperdrive, as the database owner) reads these.
+alter table public.ba_user         enable row level security;
+alter table public.ba_session      enable row level security;
+alter table public.ba_account      enable row level security;
+alter table public.ba_verification enable row level security;
+revoke all on public.ba_user, public.ba_session, public.ba_account, public.ba_verification from anon, authenticated;
+
 create table if not exists public.business_profiles (
-  user_id             uuid primary key default auth.uid() references auth.users (id) on delete cascade,
+  user_id             uuid primary key default auth.uid() references public.ba_user (id) on delete cascade,
   business_name       text check (char_length(business_name) <= 200),
   email               text check (char_length(email) <= 200),
   phone               text check (char_length(phone) <= 60),
@@ -41,7 +100,7 @@ create table if not exists public.business_profiles (
 
 create table if not exists public.clients (
   id          uuid primary key default gen_random_uuid(),
-  user_id     uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  user_id     uuid not null default auth.uid() references public.ba_user (id) on delete cascade,
   name        text not null check (char_length(name) between 1 and 200),
   company     text check (char_length(company) <= 200),
   email       text check (char_length(email) <= 200),
@@ -55,7 +114,7 @@ create index if not exists clients_user_id_idx on public.clients (user_id, name)
 
 create table if not exists public.invoices (
   id                uuid primary key default gen_random_uuid(),
-  user_id           uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  user_id           uuid not null default auth.uid() references public.ba_user (id) on delete cascade,
   client_id         uuid references public.clients (id) on delete set null,
   -- Snapshot of the client at the time of invoicing, so editing or deleting a
   -- client never rewrites old invoices.
@@ -93,6 +152,19 @@ alter table public.business_profiles
   add column if not exists tax_reserve_pct numeric(5, 2) not null default 0 check (tax_reserve_pct between 0 and 100),
   add column if not exists billable_hours numeric(6, 1) check (billable_hours is null or billable_hours between 0 and 744),
   add column if not exists timezone text not null default 'Asia/Kuala_Lumpur' check (char_length(timezone) <= 64);
+-- Invoice design: accent colour and layout used by the invoice page, PDF and share link.
+alter table public.business_profiles
+  add column if not exists invoice_accent text not null default '#4f46e5' check (invoice_accent ~ '^#[0-9a-fA-F]{6}$'),
+  add column if not exists invoice_layout text not null default 'classic' check (invoice_layout in ('classic', 'bold', 'minimal'));
+-- Sum of recorded payments (kept by recompute_invoice_payment; see the payments table).
+alter table public.invoices
+  add column if not exists amount_paid numeric(12, 2) not null default 0 check (amount_paid >= 0);
+-- Per-client invoice defaults (null = use the business default).
+alter table public.clients
+  add column if not exists default_currency text check (default_currency is null or char_length(default_currency) = 3),
+  add column if not exists default_tax_label text check (char_length(default_tax_label) <= 40),
+  add column if not exists default_tax_rate numeric(5, 2) check (default_tax_rate is null or default_tax_rate between 0 and 100),
+  add column if not exists default_due_days integer check (default_due_days is null or default_due_days between 0 and 365);
 
 create index if not exists invoices_user_issue_idx on public.invoices (user_id, issue_date desc);
 create index if not exists invoices_client_idx on public.invoices (client_id);
@@ -100,7 +172,7 @@ create index if not exists invoices_client_idx on public.invoices (client_id);
 create table if not exists public.invoice_items (
   id          uuid primary key default gen_random_uuid(),
   invoice_id  uuid not null references public.invoices (id) on delete cascade,
-  user_id     uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  user_id     uuid not null default auth.uid() references public.ba_user (id) on delete cascade,
   position    integer not null default 0,
   description text not null check (char_length(description) between 1 and 1000),
   quantity    numeric(12, 2) not null default 1,
@@ -108,11 +180,25 @@ create table if not exists public.invoice_items (
 );
 create index if not exists invoice_items_invoice_idx on public.invoice_items (invoice_id, position);
 
+-- Payments against an invoice (deposits, instalments, or one full payment).
+-- invoices.amount_paid / status / paid_at follow from these (recompute_invoice_payment).
+create table if not exists public.payments (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null default auth.uid() references public.ba_user (id) on delete cascade,
+  invoice_id  uuid not null references public.invoices (id) on delete cascade,
+  amount      numeric(12, 2) not null check (amount > 0),
+  paid_on     date not null default current_date,
+  method      text check (char_length(method) <= 60),
+  reference   text check (char_length(reference) <= 120),
+  created_at  timestamptz not null default now()
+);
+create index if not exists payments_invoice_idx on public.payments (invoice_id, paid_on);
+
 -- Recurring invoice templates: an invoice is generated from each active template
 -- on its schedule (see run_recurring_invoices + the pg_cron job at the end).
 create table if not exists public.recurring_invoices (
   id              uuid primary key default gen_random_uuid(),
-  user_id         uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  user_id         uuid not null default auth.uid() references public.ba_user (id) on delete cascade,
   name            text check (char_length(name) <= 120),
   client_id       uuid references public.clients (id) on delete set null,
   client_name     text not null check (char_length(client_name) between 1 and 200),
@@ -161,7 +247,7 @@ create unique index if not exists invoices_share_token_uq on public.invoices (sh
 -- ---------------------------------------------------------------------------
 
 create table if not exists public.notification_settings (
-  user_id               uuid primary key default auth.uid() references auth.users (id) on delete cascade,
+  user_id               uuid primary key default auth.uid() references public.ba_user (id) on delete cascade,
   -- Set only by the telegram-webhook function after /start <code>; users can't write it.
   telegram_chat_id      bigint,
   telegram_link_code    text unique,
@@ -178,7 +264,7 @@ create table if not exists public.notification_settings (
 
 create table if not exists public.notification_outbox (
   id          bigint generated always as identity primary key,
-  user_id     uuid not null references auth.users (id) on delete cascade,
+  user_id     uuid not null references public.ba_user (id) on delete cascade,
   invoice_id  uuid references public.invoices (id) on delete cascade,
   kind        text not null check (kind in ('invoice_created', 'invoice_overdue', 'invoice_paid',
                                             'client_reminder_before', 'client_reminder_after', 'test')),
@@ -358,11 +444,81 @@ begin
      set subtotal = v_sub, total = v_sub - v_disc + v_tax
    where id = v_id;
 
+  -- A new total can settle or reopen an invoice that has payments.
+  perform public.recompute_invoice_payment(v_id, false);
+
   return v_id;
 end $$;
 
 revoke all on function public.save_invoice(jsonb, jsonb) from public, anon;
 grant execute on function public.save_invoice(jsonb, jsonb) to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- Payments: keep invoices.amount_paid, status and paid_at in step.
+--   paid in full   -> status 'paid', paid_at / method / reference from the latest payment
+--   no longer full -> back to 'unpaid'
+-- p_from_payments: called because payments changed. From save_invoice (false), a paid
+-- invoice with no payment rows at all is left alone.
+-- ---------------------------------------------------------------------------
+
+create or replace function public.recompute_invoice_payment(p_invoice_id uuid, p_from_payments boolean)
+returns void language plpgsql security invoker set search_path = '' as $$
+declare
+  v_inv  public.invoices;
+  v_paid numeric(12, 2);
+  v_last public.payments;
+begin
+  select * into v_inv from public.invoices where id = p_invoice_id;
+  if not found then
+    return; -- the invoice is being deleted
+  end if;
+
+  select coalesce(sum(amount), 0) into v_paid from public.payments where invoice_id = p_invoice_id;
+  select * into v_last from public.payments where invoice_id = p_invoice_id
+   order by paid_on desc, created_at desc limit 1;
+
+  if v_inv.total > 0 and v_paid >= v_inv.total then
+    update public.invoices
+       set amount_paid = v_paid, status = 'paid',
+           paid_at = v_last.paid_on, payment_method = v_last.method, payment_reference = v_last.reference
+     where id = p_invoice_id;
+  elsif v_inv.status = 'paid' and (p_from_payments or v_paid > 0) then
+    update public.invoices
+       set amount_paid = v_paid, status = 'unpaid', paid_at = null, payment_method = null, payment_reference = null
+     where id = p_invoice_id;
+  elsif v_inv.amount_paid is distinct from v_paid then
+    update public.invoices set amount_paid = v_paid where id = p_invoice_id;
+  end if;
+end $$;
+
+-- Runs as the caller (RLS applies), so callers need EXECUTE: save_invoice and the trigger call it.
+revoke all on function public.recompute_invoice_payment(uuid, boolean) from public, anon;
+grant execute on function public.recompute_invoice_payment(uuid, boolean) to authenticated;
+
+create or replace function public.payments_changed()
+returns trigger language plpgsql security invoker set search_path = '' as $$
+begin
+  if tg_op in ('INSERT', 'UPDATE') then
+    perform public.recompute_invoice_payment(new.invoice_id, true);
+  end if;
+  if tg_op = 'DELETE' or (tg_op = 'UPDATE' and old.invoice_id is distinct from new.invoice_id) then
+    perform public.recompute_invoice_payment(old.invoice_id, true);
+  end if;
+  return null;
+end $$;
+
+revoke all on function public.payments_changed() from public, anon, authenticated;
+
+drop trigger if exists payments_changed on public.payments;
+create trigger payments_changed after insert or update or delete on public.payments
+  for each row execute function public.payments_changed();
+
+-- Backfill: an invoice marked paid before payments existed gets one payment for its total.
+insert into public.payments (user_id, invoice_id, amount, paid_on, method, reference)
+select i.user_id, i.id, i.total, coalesce(i.paid_at, i.issue_date), i.payment_method, i.payment_reference
+  from public.invoices i
+ where i.status = 'paid' and i.total > 0
+   and not exists (select 1 from public.payments p where p.invoice_id = i.id);
 
 -- ---------------------------------------------------------------------------
 -- Recurring invoices
@@ -520,7 +676,8 @@ returns jsonb language sql stable security definer set search_path = '' as $$
       'client_email', i.client_email, 'client_phone', i.client_phone, 'client_address', i.client_address,
       'tax_label', i.tax_label, 'tax_rate', i.tax_rate, 'discount_type', i.discount_type,
       'discount_value', i.discount_value, 'notes', i.notes, 'terms', i.terms, 'paid_at', i.paid_at,
-      'payment_method', i.payment_method, 'payment_reference', i.payment_reference),
+      'payment_method', i.payment_method, 'payment_reference', i.payment_reference,
+      'amount_paid', i.amount_paid),
     'items', coalesce((
       select jsonb_agg(jsonb_build_object('description', it.description, 'quantity', it.quantity, 'unit_price', it.unit_price)
                        order by it.position)
@@ -528,7 +685,8 @@ returns jsonb language sql stable security definer set search_path = '' as $$
     'profile', jsonb_build_object(
       'business_name', p.business_name, 'email', p.email, 'phone', p.phone, 'website', p.website,
       'address', p.address, 'tax_id', p.tax_id, 'logo_data', p.logo_data,
-      'payment_details', p.payment_details, 'payment_logos', p.payment_logos))
+      'payment_details', p.payment_details, 'payment_logos', p.payment_logos,
+      'invoice_accent', p.invoice_accent, 'invoice_layout', p.invoice_layout))
   from public.invoices i
   left join public.business_profiles p on p.user_id = i.user_id
   where i.share_token = p_token and i.status <> 'draft'
@@ -746,6 +904,20 @@ create policy "own invoices" on public.invoices
       or exists (select 1 from public.recurring_invoices r
                   where r.id = recurring_id and r.user_id = (select auth.uid()))
     )
+  );
+
+alter table public.payments enable row level security;
+revoke all on public.payments from anon;
+grant select, insert, update, delete on public.payments to authenticated;
+
+drop policy if exists "own payments" on public.payments;
+create policy "own payments" on public.payments
+  for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (
+    user_id = (select auth.uid())
+    and exists (select 1 from public.invoices i
+                 where i.id = invoice_id and i.user_id = (select auth.uid()))
   );
 
 drop policy if exists "own invoice items" on public.invoice_items;

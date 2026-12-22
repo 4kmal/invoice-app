@@ -1,10 +1,12 @@
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { formatDate, formatMoney } from '../lib/format'
-import { computeTotals, lineAmount, splitDescription } from '../lib/totals'
+import { computeTotals, lineAmount, round2, splitDescription } from '../lib/totals'
 import { POWERED_BY, selectedPaymentLogos } from '../lib/branding'
 import { PAYMENT_LOGO_URLS } from '../lib/paymentLogoUrls'
 import { boldSegments } from '../lib/richtext'
 import type { BusinessProfile, DocData, DocMode } from '../lib/types'
+import { invoiceTheme } from '../lib/invoiceTheme'
+import { cx } from './ui'
 import exepertLogo from '../assets/exepert-logo.jpg'
 
 /** Renders **bold** markers as <strong>; keep inside a whitespace-pre-line element for line breaks. */
@@ -77,7 +79,19 @@ export function InvoiceDocument({ data, profile, mode }: DocProps) {
   const money = (n: number) => formatMoney(n, data.currency)
   const receipt = mode === 'receipt'
   const paid = data.status === 'paid'
+  // Part-paid: some payments recorded, not yet in full.
+  const amountPaid = Number(data.amount_paid) || 0
+  const partPaid = !paid && !receipt && amountPaid > 0
+  const owed = Math.max(round2(totals.total - amountPaid), 0)
   const contact = [profile.email, profile.phone, profile.website].filter(Boolean)
+  const theme = invoiceTheme(profile)
+  const bold = theme.layout === 'bold'
+  const minimal = theme.layout === 'minimal'
+  // Section labels: accent in Minimal, grey otherwise.
+  const labelStyle = minimal ? { color: theme.accentText } : undefined
+  // Bold: header text sits on the accent band.
+  const onBand = bold ? { color: theme.onAccent } : undefined
+  const onBandSoft = bold ? { color: theme.onAccent, opacity: 0.8 } : undefined
   const paymentLogos = selectedPaymentLogos(profile.payment_logos).map((l) => ({
     src: PAYMENT_LOGO_URLS[l.key],
     name: l.name,
@@ -101,24 +115,36 @@ export function InvoiceDocument({ data, profile, mode }: DocProps) {
 
   return (
     <div className="invoice-doc relative flex flex-col bg-white text-[13px] leading-relaxed text-zinc-700" style={{ minHeight: 1123, padding: 56 }}>
-      {/* Header */}
-      <div className="flex items-start justify-between gap-10">
+      {/* Header (Bold: on a full-width accent band) */}
+      <div
+        className="flex items-start justify-between gap-10"
+        style={bold ? { margin: '-56px -56px 0', padding: '40px 56px 32px', background: theme.accent } : undefined}
+      >
         <div className="min-w-0 flex-1">
           {profile.logo_data && (
-            <img src={profile.logo_data} alt="" className="mb-4 max-h-16 max-w-[240px] rounded-lg object-contain object-left" />
+            <img
+              src={profile.logo_data}
+              alt=""
+              className={cx('mb-4 max-h-16 max-w-[240px] rounded-lg object-contain object-left', bold && 'bg-white p-1.5')}
+            />
           )}
-          <p className="text-base font-semibold text-zinc-900">{profile.business_name || 'Your business name'}</p>
-          {profile.address && <p className="whitespace-pre-line text-zinc-500">{profile.address}</p>}
-          {contact.length > 0 && <p className="text-zinc-500">{contact.join('  ·  ')}</p>}
-          {profile.tax_id && <p className="text-zinc-500">{profile.tax_id}</p>}
+          <p className="text-base font-semibold text-zinc-900" style={onBand}>{profile.business_name || 'Your business name'}</p>
+          {profile.address && <p className="whitespace-pre-line text-zinc-500" style={onBandSoft}>{profile.address}</p>}
+          {contact.length > 0 && <p className="text-zinc-500" style={onBandSoft}>{contact.join('  ·  ')}</p>}
+          {profile.tax_id && <p className="text-zinc-500" style={onBandSoft}>{profile.tax_id}</p>}
         </div>
         <div className="w-72 shrink-0 text-right">
-          <p className="text-3xl font-semibold tracking-tight text-indigo-600">{receipt ? 'Receipt' : 'Invoice'}</p>
+          <p
+            className={cx('text-3xl tracking-tight', minimal ? 'font-light tracking-wide uppercase' : 'font-semibold')}
+            style={{ color: bold ? theme.onAccent : theme.accentText }}
+          >
+            {receipt ? 'Receipt' : 'Invoice'}
+          </p>
           <dl className="mt-3 grid grid-cols-[1fr_auto] gap-x-5 gap-y-0.5">
             {meta.map(([k, v]) => (
               <div key={k} className="contents">
-                <dt className="text-zinc-500">{k}</dt>
-                <dd className="font-medium text-zinc-900">{v}</dd>
+                <dt className="text-zinc-500" style={onBandSoft}>{k}</dt>
+                <dd className="font-medium text-zinc-900" style={onBand}>{v}</dd>
               </div>
             ))}
           </dl>
@@ -126,9 +152,9 @@ export function InvoiceDocument({ data, profile, mode }: DocProps) {
       </div>
 
       {/* Parties */}
-      <div className="mt-10 flex items-end justify-between gap-10 border-t border-zinc-200 pt-6">
+      <div className={cx('mt-10 flex items-end justify-between gap-10', theme.layout === 'classic' && 'border-t border-zinc-200 pt-6')}>
         <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
+          <p className="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase" style={labelStyle}>
             {receipt ? 'Received from' : 'Bill to'}
           </p>
           <p className="mt-1 text-sm font-semibold text-zinc-900">{data.client_name || 'Client name'}</p>
@@ -137,11 +163,14 @@ export function InvoiceDocument({ data, profile, mode }: DocProps) {
           {data.client_email && <p className="text-zinc-500">{data.client_email}</p>}
           {data.client_phone && <p className="text-zinc-500">{data.client_phone}</p>}
         </div>
-        <div className="shrink-0 rounded-xl bg-zinc-50 px-5 py-3 text-right">
-          <p className="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
+        <div
+          className={cx('shrink-0 rounded-xl py-3 text-right', minimal ? 'px-0' : 'bg-zinc-50 px-5')}
+          style={bold ? { background: theme.tint } : undefined}
+        >
+          <p className="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase" style={labelStyle}>
             {receipt ? 'Amount paid' : 'Amount due'}
           </p>
-          <p className="text-2xl font-semibold text-zinc-900">{money(receipt || !paid ? totals.total : 0)}</p>
+          <p className="text-2xl font-semibold text-zinc-900" style={bold ? { color: theme.accentText } : undefined}>{money(receipt ? totals.total : paid ? 0 : partPaid ? owed : totals.total)}</p>
           {!receipt && !paid && (
             <p className="text-xs text-zinc-500">{data.due_date ? `by ${formatDate(data.due_date)}` : 'on receipt'}</p>
           )}
@@ -151,7 +180,10 @@ export function InvoiceDocument({ data, profile, mode }: DocProps) {
       {/* Items */}
       <table className="mt-8 w-full border-collapse">
         <thead>
-          <tr className="border-b border-zinc-200 text-left text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
+          <tr
+            className={cx('text-left text-[11px] font-semibold tracking-wider text-zinc-400 uppercase', !minimal && 'border-b border-zinc-200')}
+            style={labelStyle}
+          >
             <th className="py-2 pr-4 font-semibold">Description</th>
             <th className="w-16 py-2 pr-4 text-right font-semibold">Qty</th>
             <th className="w-32 py-2 pr-4 text-right font-semibold">Rate</th>
@@ -162,7 +194,7 @@ export function InvoiceDocument({ data, profile, mode }: DocProps) {
           {data.items.map((item, i) => {
             const [title, details] = splitDescription(item.description)
             return (
-            <tr key={i} className="border-b border-zinc-100 align-top">
+            <tr key={i} className={cx('align-top', !minimal && 'border-b border-zinc-100')}>
               <td className="py-3 pr-4">
                 <p className="text-zinc-900">{title ? <RichText text={title} /> : '—'}</p>
                 {details && (
@@ -200,10 +232,25 @@ export function InvoiceDocument({ data, profile, mode }: DocProps) {
           {Number(data.tax_rate) > 0 && (
             <Row label={`${data.tax_label || 'Tax'} (${Number(data.tax_rate)}%)`} value={money(totals.tax)} />
           )}
-          <div className="mt-2 flex justify-between border-t border-zinc-900 pt-2 text-base font-semibold text-zinc-900">
+          <div
+            className={cx(
+              'mt-2 flex justify-between text-base font-semibold text-zinc-900',
+              bold ? 'rounded-lg px-3 py-2' : minimal ? 'border-t border-zinc-200 pt-2' : 'border-t border-zinc-900 pt-2',
+            )}
+            style={bold ? { background: theme.accent, color: theme.onAccent } : undefined}
+          >
             <dt>Total</dt>
             <dd className="tabular-nums">{money(totals.total)}</dd>
           </div>
+          {partPaid && (
+            <>
+              <Row label="Amount paid" value={`−${money(amountPaid)}`} />
+              <div className="flex justify-between font-semibold text-zinc-900">
+                <dt>Balance due</dt>
+                <dd className="tabular-nums">{money(owed)}</dd>
+              </div>
+            </>
+          )}
           {(receipt || paid) && (
             <>
               <Row label="Amount paid" value={`−${money(totals.total)}`} />
@@ -219,12 +266,12 @@ export function InvoiceDocument({ data, profile, mode }: DocProps) {
       {/* Footer blocks: notes/terms left; payment instructions in the totals column (w-72) so edges line up */}
       <div className="mt-10 flex justify-between gap-8">
         <div className="min-w-0 flex-1 space-y-6">
-          {data.notes && <Block title="Notes" text={data.notes} />}
-          {data.terms && <Block title="Terms" text={data.terms} />}
+          {data.notes && <Block title="Notes" text={data.notes} labelColor={labelStyle?.color} />}
+          {data.terms && <Block title="Terms" text={data.terms} labelColor={labelStyle?.color} />}
         </div>
         {!receipt && !paid && (profile.payment_details || paymentLogos.length > 0) && (
           <div className="w-72 shrink-0">
-            <Block title="Payment instructions" text={profile.payment_details} logos={paymentLogos} />
+            <Block title="Payment instructions" text={profile.payment_details} logos={paymentLogos} labelColor={labelStyle?.color} />
           </div>
         )}
       </div>
@@ -247,14 +294,18 @@ function Block({
   title,
   text,
   logos = [],
+  labelColor,
 }: {
   title: string
   text: string | null
   logos?: { src: string; name: string; square: boolean }[]
+  labelColor?: string
 }) {
   return (
     <div className="break-inside-avoid">
-      <p className="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">{title}</p>
+      <p className="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase" style={labelColor ? { color: labelColor } : undefined}>
+        {title}
+      </p>
       {logos.length > 0 && (
         <div className="mt-2 mb-1 flex flex-wrap items-center gap-x-3 gap-y-2">
           {logos.map((l) => (

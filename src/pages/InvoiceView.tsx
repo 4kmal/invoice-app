@@ -3,8 +3,13 @@ import { Link, useNavigate } from 'react-router'
 import {
   ArrowLeft, CheckCircle2, Copy, Download, Link2, Mail, Pencil, Printer, Repeat, RotateCcw, Send, Trash2,
 } from 'lucide-react'
-import { deleteInvoice, docDataFromInvoice, duplicateInvoice, getInvoice, resetShareLink, shareUrl, updateInvoice } from '../lib/api'
-import { displayStatus, dueLabel, formatDate, formatMoney, todayISO } from '../lib/format'
+import {
+  clearPayments, deleteInvoice, deletePayment, docDataFromInvoice, duplicateInvoice, getInvoice, listPayments, resetShareLink,
+  shareUrl, updateInvoice,
+} from '../lib/api'
+import { balanceDue, displayStatus, dueLabel, formatDate, formatMoney, todayISO } from '../lib/format'
+import { useUndoableDelete } from '../lib/useUndoableDelete'
+import { PaymentModal } from '../components/PaymentModal'
 import { downloadPdf, docFileName } from '../lib/pdf'
 import { errorMessage } from '../lib/supabase'
 import { useAsync } from '../lib/useAsync'
@@ -16,10 +21,8 @@ import { RecurringEditor } from '../components/RecurringEditor'
 import { templateFromInvoice } from '../lib/recurring'
 import type { RecurringInput } from '../lib/types'
 import {
-  Button, buttonClass, ConfirmDialog, cx, ErrorBox, Field, inputClass, Modal, PageLoader, StatusBadge,
+  Button, buttonClass, Card, ConfirmDialog, cx, ErrorBox, inputClass, DocSkeleton, Modal, StatusBadge,
 } from '../components/ui'
-
-const PAYMENT_METHODS = ['Bank transfer', 'Cash', 'Card', 'PayPal', 'Stripe', 'Wise', 'E-wallet', 'Cheque', 'Crypto']
 
 export default function InvoiceView({ id }: { id: string }) {
   const profile = useLoadedProfile()
@@ -29,7 +32,9 @@ export default function InvoiceView({ id }: { id: string }) {
   const [mode, setMode] = useState<DocMode>('invoice')
   const [busy, setBusy] = useState<string | null>(null)
   const [payOpen, setPayOpen] = useState(false)
-  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [unpaidOpen, setUnpaidOpen] = useState(false)
+  const paymentsQ = useAsync(() => listPayments(id), [id])
+  const undoableDelete = useUndoableDelete()
   const [recurringDraft, setRecurringDraft] = useState<RecurringInput | null>(null)
   const [shareOpen, setShareOpen] = useState(false)
 
@@ -48,13 +53,21 @@ export default function InvoiceView({ id }: { id: string }) {
     }
   }, [invoice, mode])
 
-  if (loading && !invoice) return <PageLoader />
+  if (loading && !invoice) return <DocSkeleton />
   if (error || !invoice) return <ErrorBox message={error ?? 'Invoice not found.'} onRetry={reload} />
 
   const inv = invoice
   const data = docDataFromInvoice(inv)
   const status = displayStatus(inv)
   const paid = inv.status === 'paid'
+  const owed = balanceDue(inv)
+  const partial = inv.status !== 'paid' && Number(inv.amount_paid) > 0
+  const payments = paymentsQ.data ?? []
+  const money = (n: number) => formatMoney(n, inv.currency)
+  const reloadAll = () => {
+    reload()
+    paymentsQ.reload()
+  }
   const effectiveMode: DocMode = paid ? mode : 'invoice'
 
   async function run(key: string, fn: () => Promise<void>) {
@@ -76,17 +89,19 @@ export default function InvoiceView({ id }: { id: string }) {
     })
 
   const link = shareUrl(inv.share_token)
-  const mailto = (() => {
-    if (!inv.client_email || inv.status === 'draft') return null
-    const kind = effectiveMode === 'receipt' ? 'Receipt' : 'Invoice'
+  // An email to the client with the share link, as an invoice or as a receipt.
+  const emailTo = (docMode: DocMode) => {
+    if (!inv.client_email) return null
+    const kind = docMode === 'receipt' ? 'Receipt' : 'Invoice'
     const from = profile.business_name ? ` from ${profile.business_name}` : ''
     const amount = formatMoney(inv.total, inv.currency)
     const body =
-      effectiveMode === 'receipt'
+      docMode === 'receipt'
         ? `Hi ${inv.client_name ?? ''},\n\nThank you for your payment of ${amount}. You can view and download the receipt for invoice ${inv.number} here:\n${link}\n\nBest regards,\n${profile.business_name ?? ''}`
         : `Hi ${inv.client_name ?? ''},\n\nPlease find invoice ${inv.number} for ${amount}${inv.due_date ? `, due ${formatDate(inv.due_date)}` : ''}. You can view and download it here:\n${link}\n\nBest regards,\n${profile.business_name ?? ''}`
     return `mailto:${encodeURIComponent(inv.client_email)}?subject=${encodeURIComponent(`${kind} ${inv.number}${from}`)}&body=${encodeURIComponent(body)}`
-  })()
+  }
+  const mailto = inv.status === 'draft' ? null : emailTo(effectiveMode)
 
   return (
     <>
@@ -107,7 +122,8 @@ export default function InvoiceView({ id }: { id: string }) {
               )}
             </div>
             <p className="mt-1 text-sm text-zinc-500">
-              {inv.client_name || 'No client'} · {formatMoney(inv.total, inv.currency)} · {dueLabel(inv)}
+              {inv.client_name || 'No client'} · {money(inv.total)}
+              {partial && <> · <span className="font-medium text-zinc-700">{money(owed)} owed</span></>} · {dueLabel(inv)}
             </p>
           </div>
 
@@ -162,7 +178,14 @@ export default function InvoiceView({ id }: { id: string }) {
                 <Repeat className="size-4" /> Make recurring
               </Button>
             )}
-            <Button variant="ghost" className="text-red-600 hover:bg-red-50 hover:text-red-700" onClick={() => setDeleteOpen(true)}>
+            <Button
+              variant="ghost"
+              className="text-red-600 hover:bg-red-50 hover:text-red-700"
+              onClick={() => {
+                undoableDelete({ ids: [inv.id], message: `${inv.number} deleted.`, run: () => deleteInvoice(inv.id) })
+                navigate('/invoices', { replace: true })
+              }}
+            >
               <Trash2 className="size-4" /> Delete
             </Button>
           </div>
@@ -184,14 +207,50 @@ export default function InvoiceView({ id }: { id: string }) {
                   </button>
                 ))}
               </div>
-              <Button variant="ghost" size="sm" loading={busy === 'status'} title="Mark as unpaid"
-                onClick={() =>
-                  patchStatus({ status: 'unpaid', paid_at: null, payment_method: null, payment_reference: null }, 'Marked as unpaid.')
-                }>
+              <Button variant="ghost" size="sm" title="Mark as unpaid" onClick={() => setUnpaidOpen(true)}>
                 <RotateCcw className="size-4" /> Undo
               </Button>
             </div>
           </div>
+        )}
+
+        {partial && (
+          <div className="mb-5 rounded-xl bg-sky-50 p-4 text-sm text-sky-800 ring-1 ring-sky-200">
+            Part-paid: <strong>{money(Number(inv.amount_paid))}</strong> received of {money(inv.total)}.{' '}
+            <strong>{money(owed)}</strong> still owed. The invoice and share link show the balance due.
+          </div>
+        )}
+
+        {payments.length > 0 && (payments.length > 1 || partial) && (
+          <Card className="mb-5 overflow-hidden">
+            <h2 className="border-b border-zinc-100 px-5 py-3 text-sm font-semibold text-zinc-900">Payments</h2>
+            <ul className="divide-y divide-zinc-100 text-sm">
+              {payments.map((p) => (
+                <li key={p.id} className="flex items-center gap-3 px-5 py-2.5">
+                  <span className="w-28 shrink-0 text-zinc-600">{formatDate(p.paid_on)}</span>
+                  <span className="min-w-0 flex-1 truncate text-zinc-500">
+                    {[p.method, p.reference].filter(Boolean).join(' · ') || '—'}
+                  </span>
+                  <span className="font-medium text-zinc-900 tabular-nums">{money(p.amount)}</span>
+                  <button
+                    onClick={() =>
+                      run(`pay-${p.id}`, async () => {
+                        await deletePayment(p.id)
+                        reloadAll()
+                        toast.success('Payment removed.')
+                      })
+                    }
+                    disabled={busy === `pay-${p.id}`}
+                    className="rounded-md p-1 text-zinc-400 hover:bg-red-50 hover:text-red-600"
+                    aria-label={`Remove payment of ${money(p.amount)}`}
+                    title="Remove this payment"
+                  >
+                    <Trash2 className="size-4" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </Card>
         )}
       </div>
 
@@ -200,19 +259,34 @@ export default function InvoiceView({ id }: { id: string }) {
       </PaperPreview>
 
       <PaymentModal
-        open={payOpen}
+        invoice={payOpen ? inv : null}
         onClose={() => setPayOpen(false)}
-        total={formatMoney(inv.total, inv.currency)}
-        onSave={(p) =>
-          run('status', async () => {
-            const patch = { status: 'paid' as const, ...p }
-            await updateInvoice(inv.id, patch)
-            setData({ ...inv, ...patch })
-            setPayOpen(false)
-            toast.success('Payment recorded. Your receipt is ready.')
+        onSaved={() => {
+          setPayOpen(false)
+          reloadAll()
+        }}
+        // Already on the invoice: offer to email the receipt instead of a link back here.
+        successAction={(paidInFull) => {
+          const receiptMail = paidInFull ? emailTo('receipt') : null
+          return receiptMail ? { label: 'Send receipt', onClick: () => window.location.assign(receiptMail) } : undefined
+        }}
+      />
+
+      <ConfirmDialog
+        open={unpaidOpen}
+        onClose={() => setUnpaidOpen(false)}
+        title="Mark as unpaid?"
+        message={<>This removes the recorded payment{payments.length === 1 ? '' : 's'} for <strong>{inv.number}</strong> and turns it back into an unpaid invoice.</>}
+        confirmLabel="Mark as unpaid"
+        busy={busy === 'unpaid'}
+        onConfirm={() =>
+          run('unpaid', async () => {
+            await clearPayments(inv.id)
+            setUnpaidOpen(false)
+            reloadAll()
+            toast.success('Marked as unpaid.')
           })
         }
-        saving={busy === 'status'}
       />
 
       <Modal open={shareOpen} onClose={() => setShareOpen(false)} title="Share with your client">
@@ -227,7 +301,7 @@ export default function InvoiceView({ id }: { id: string }) {
                 await navigator.clipboard.writeText(link)
                 toast.success('Link copied.')
               } catch {
-                toast.error('Copy failed. Select the link and copy it manually.')
+                toast.warning('Copy failed. Select the link and copy it manually.')
               }
             }}
           >
@@ -266,78 +340,6 @@ export default function InvoiceView({ id }: { id: string }) {
         }}
       />
 
-      <ConfirmDialog
-        open={deleteOpen}
-        onClose={() => setDeleteOpen(false)}
-        title="Delete invoice?"
-        message={<>This permanently deletes <strong>{inv.number}</strong> and its line items. This can't be undone.</>}
-        confirmLabel="Delete invoice"
-        busy={busy === 'delete'}
-        onConfirm={() =>
-          run('delete', async () => {
-            await deleteInvoice(inv.id)
-            toast.success(`${inv.number} deleted.`)
-            navigate('/invoices', { replace: true })
-          })
-        }
-      />
     </>
-  )
-}
-
-function PaymentModal({
-  open,
-  onClose,
-  onSave,
-  saving,
-  total,
-}: {
-  open: boolean
-  onClose: () => void
-  onSave: (p: { paid_at: string; payment_method: string | null; payment_reference: string | null }) => void
-  saving: boolean
-  total: string
-}) {
-  const [paidAt, setPaidAt] = useState(todayISO())
-  const [method, setMethod] = useState('Bank transfer')
-  const [reference, setReference] = useState('')
-
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title="Record payment"
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button variant="success" loading={saving}
-            onClick={() => onSave({ paid_at: paidAt || todayISO(), payment_method: method.trim() || null, payment_reference: reference.trim() || null })}>
-            Mark as paid
-          </Button>
-        </>
-      }
-    >
-      <p className="mb-4 text-sm text-zinc-600">
-        Record the full payment of <strong className="text-zinc-900">{total}</strong>. You can then download or print a receipt.
-      </p>
-      <div className="space-y-4">
-        <Field label="Payment date">
-          {(id) => <input id={id} type="date" value={paidAt} onChange={(e) => setPaidAt(e.target.value)} className={inputClass} />}
-        </Field>
-        <Field label="Payment method">
-          {(id) => (
-            <>
-              <input id={id} list="payment-methods" value={method} onChange={(e) => setMethod(e.target.value)} className={inputClass} />
-              <datalist id="payment-methods">
-                {PAYMENT_METHODS.map((m) => <option key={m} value={m} />)}
-              </datalist>
-            </>
-          )}
-        </Field>
-        <Field label="Reference" hint="Optional, e.g. a bank transaction ID.">
-          {(id) => <input id={id} value={reference} onChange={(e) => setReference(e.target.value)} className={inputClass} />}
-        </Field>
-      </div>
-    </Modal>
   )
 }

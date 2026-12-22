@@ -1,36 +1,46 @@
 import { useState, type FormEvent } from 'react'
-import { Navigate, useLocation } from 'react-router'
-import { CheckCircle2, FileText, Receipt, Users } from 'lucide-react'
+import { Link, Navigate, useLocation, useSearchParams } from 'react-router'
+import { ArrowLeft, BellRing, FileText, Link2, Receipt, Repeat } from 'lucide-react'
 import { useAuth } from '../context/AuthProvider'
-import { errorMessage, supabase } from '../lib/supabase'
+import { authClient, authErrorMessage } from '../lib/authClient'
 import { Logo, ThemeToggle } from '../components/AppLayout'
 import { SambalLogo } from '../components/SambalLogo'
 import { Button, Field, inputClass, PageLoader, PasswordInput } from '../components/ui'
 
 type Mode = 'signin' | 'signup' | 'forgot'
 
-const COPY: Record<Mode, { title: string; subtitle: string; cta: string }> = {
-  signin: { title: 'Welcome back', subtitle: 'Sign in to manage your invoices.', cta: 'Sign in' },
-  signup: { title: 'Create your account', subtitle: 'Free and takes a few seconds.', cta: 'Create account' },
-  forgot: { title: 'Reset your password', subtitle: "We'll email you a link to set a new one.", cta: 'Send reset link' },
+const COPY: Record<Mode, { title: string; subtitle: string; cta: string; busy: string }> = {
+  signin: { title: 'Welcome back', subtitle: 'Sign in to manage your invoices.', cta: 'Sign in', busy: 'Signing in…' },
+  signup: { title: 'Create your account', subtitle: 'Free and takes a few seconds.', cta: 'Create account', busy: 'Creating account…' },
+  forgot: { title: 'Reset your password', subtitle: "We'll email you a link to set a new one.", cta: 'Send reset link', busy: 'Sending link…' },
+}
+
+/** ?error=… that Better Auth adds when a Google sign-in comes back unsuccessful. */
+function oauthErrorText(code: string | null): string | null {
+  if (!code) return null
+  if (code === 'access_denied') return 'Google sign-in was cancelled.'
+  if (code === 'account_not_linked') return 'This Google account can’t be linked. Sign in with your password instead.'
+  return 'Google sign-in didn’t work. Please try again.'
 }
 
 export default function AuthPage() {
-  const { user, loading } = useAuth()
+  const { user, loading, refresh } = useAuth()
   const location = useLocation()
-  const [mode, setMode] = useState<Mode>('signin')
+  const [params] = useSearchParams()
+  // /login?mode=signup opens straight on "Create account" (the landing page links here).
+  const [mode, setMode] = useState<Mode>(params.get('mode') === 'signup' ? 'signup' : 'signin')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [googleBusy, setGoogleBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(() => oauthErrorText(params.get('error')))
   const [notice, setNotice] = useState<string | null>(null)
 
+  const from = (location.state as { from?: string } | null)?.from
+  const destination = from && from !== '/login' ? from : '/'
+
   if (loading) return <PageLoader />
-  if (user) {
-    const from = (location.state as { from?: string } | null)?.from
-    return <Navigate to={from && from !== '/login' ? from : '/'} replace />
-  }
+  if (user) return <Navigate to={destination} replace />
 
   function switchMode(next: Mode) {
     setMode(next)
@@ -43,49 +53,47 @@ export default function AuthPage() {
     setBusy(true)
     setError(null)
     setNotice(null)
+    const origin = window.location.origin
     try {
       if (mode === 'signin') {
-        const { error } = await supabase.auth.signInWithPassword({ email, password })
-        if (error) throw error
+        const { error } = await authClient.signIn.email({ email, password })
+        if (error) return setError(authErrorMessage(error))
+        await refresh()
       } else if (mode === 'signup') {
-        const { data, error } = await supabase.auth.signUp({
+        const { error } = await authClient.signUp.email({
           email,
           password,
-          options: { emailRedirectTo: window.location.origin },
+          name: email.split('@')[0],
+          callbackURL: `${origin}/`,
         })
-        if (error) throw error
-        if (!data.session) {
-          setNotice('Almost there! Check your inbox for a confirmation link, then sign in.')
-          setMode('signin')
-        }
+        if (error) return setError(authErrorMessage(error))
+        setNotice(`Almost there! We sent a confirmation link to ${email}. Open it to finish signing up.`)
+        setPassword('')
+        setMode('signin')
       } else {
-        const { error } = await supabase.auth.resetPasswordForEmail(email, {
-          redirectTo: `${window.location.origin}/reset-password`,
-        })
-        if (error) throw error
+        const { error } = await authClient.requestPasswordReset({ email, redirectTo: `${origin}/reset-password` })
+        if (error) return setError(authErrorMessage(error))
         setNotice('If an account exists for that email, a reset link is on its way.')
       }
-    } catch (err) {
-      setError(errorMessage(err))
     } finally {
       setBusy(false)
     }
   }
 
-  // Google sign-in: Supabase redirects to Google and back here; detectSessionInUrl
-  // picks up the session. Signing in with the same verified email as an existing
-  // password account links to that account rather than creating a new one.
+  // Google: Better Auth (this app's own /api/auth) sends people to Google and back, so Google's
+  // screen names this site. A Google account with the same verified email links to the existing account.
   async function signInWithGoogle() {
     setGoogleBusy(true)
     setError(null)
     setNotice(null)
-    const from = (location.state as { from?: string } | null)?.from
-    const { error } = await supabase.auth.signInWithOAuth({
+    const origin = window.location.origin
+    const { error } = await authClient.signIn.social({
       provider: 'google',
-      options: { redirectTo: `${window.location.origin}${from && from !== '/login' ? from : '/'}` },
+      callbackURL: `${origin}${destination}`,
+      errorCallbackURL: `${origin}/login`,
     })
     if (error) {
-      setError(errorMessage(error))
+      setError(authErrorMessage(error))
       setGoogleBusy(false)
     }
   }
@@ -99,20 +107,21 @@ export default function AuthPage() {
           className="absolute inset-0 opacity-30"
           style={{ backgroundImage: 'radial-gradient(circle at 20% 20%, #a5b4fc 0, transparent 40%), radial-gradient(circle at 80% 70%, #312e81 0, transparent 45%)' }}
         />
-        <div className="relative flex items-center gap-2 text-lg font-semibold text-white">
+        <Link to="/" className="relative flex items-center gap-2 self-start text-lg font-semibold text-white">
           <span className="flex size-10 items-center justify-center rounded-lg bg-white/15">
             <SambalLogo className="size-8" />
           </span>
           Invoice App
-        </div>
+        </Link>
         <div className="relative max-w-md">
           <h2 className="text-3xl font-semibold tracking-tight text-white">Get paid for your work, without the paperwork.</h2>
           <ul className="mt-8 space-y-4 text-sm">
             {[
-              { icon: FileText, text: 'Professional invoices with your logo, tax and discounts' },
-              { icon: Receipt, text: 'Turn paid invoices into receipts in one click' },
-              { icon: Users, text: 'Keep a client address book and track who still owes you' },
-              { icon: CheckCircle2, text: 'Print or download crisp PDFs to send to clients' },
+              { icon: FileText, text: 'Professional invoices and crisp PDFs with your logo, tax and discounts' },
+              { icon: Link2, text: 'Share a private link: clients view and download, no sign-up needed' },
+              { icon: Repeat, text: 'Recurring invoices for retainers, sent on schedule' },
+              { icon: BellRing, text: 'Payment reminders for clients and Telegram alerts for you' },
+              { icon: Receipt, text: 'Mark it paid and send a receipt in one click' },
             ].map(({ icon: Icon, text }) => (
               <li key={text} className="flex items-start gap-3">
                 <Icon className="mt-0.5 size-4 shrink-0 text-white/70" />
@@ -127,19 +136,28 @@ export default function AuthPage() {
       <div className="relative flex items-center justify-center px-4 py-12 sm:px-8">
         <ThemeToggle className="absolute top-4 right-4" />
         <div className="w-full max-w-sm">
+          <Link to="/" className="mb-8 inline-flex items-center gap-1.5 text-sm text-zinc-500 hover:text-zinc-900">
+            <ArrowLeft className="size-4" /> Back to home
+          </Link>
           <Logo className="mb-10 lg:hidden" />
           <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">{copy.title}</h1>
           <p className="mt-1 text-sm text-zinc-500">{copy.subtitle}</p>
 
           {mode !== 'forgot' && (
             <>
-              <Button variant="secondary" loading={googleBusy} onClick={signInWithGoogle} className="mt-8 w-full">
+              <Button
+                variant="secondary"
+                loading={googleBusy}
+                disabled={busy}
+                onClick={signInWithGoogle}
+                className="mt-8 h-11 w-full rounded-full"
+              >
                 {!googleBusy && <GoogleIcon />}
-                Continue with Google
+                {googleBusy ? 'Redirecting to Google…' : 'Continue with Google'}
               </Button>
-              <div className="mt-6 flex items-center gap-3 text-xs text-zinc-400">
+              <div className="mt-6 flex items-center gap-3 text-xs text-zinc-500">
                 <span className="h-px flex-1 bg-zinc-200" />
-                or with email
+                or continue with email
                 <span className="h-px flex-1 bg-zinc-200" />
               </div>
             </>
@@ -176,11 +194,11 @@ export default function AuthPage() {
               </Field>
             )}
 
-            {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
-            {notice && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{notice}</p>}
+            {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+            {notice && <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{notice}</p>}
 
-            <Button type="submit" loading={busy} className="w-full">
-              {copy.cta}
+            <Button type="submit" loading={busy} disabled={googleBusy} className="h-11 w-full rounded-full">
+              {busy ? copy.busy : copy.cta}
             </Button>
           </form>
 
@@ -208,6 +226,14 @@ export default function AuthPage() {
               </p>
             )}
           </div>
+
+          {mode !== 'forgot' && (
+            <p className="mt-8 text-center text-xs leading-relaxed text-zinc-500">
+              By continuing you agree to our{' '}
+              <Link to="/terms" className="underline underline-offset-2 hover:text-zinc-900">Terms</Link> and{' '}
+              <Link to="/privacy" className="underline underline-offset-2 hover:text-zinc-900">Privacy Policy</Link>.
+            </p>
+          )}
         </div>
       </div>
     </div>

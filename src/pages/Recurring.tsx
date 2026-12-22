@@ -10,7 +10,7 @@ import type { RecurringInput, RecurringTemplate } from '../lib/types'
 import { useLoadedProfile } from '../context/ProfileProvider'
 import { useToast } from '../context/ToastProvider'
 import { RecurringEditor } from '../components/RecurringEditor'
-import { Button, Card, ConfirmDialog, cx, EmptyState, ErrorBox, PageHeader, PageLoader } from '../components/ui'
+import { Button, Card, ConfirmDialog, cx, EmptyState, ErrorBox, ListSkeleton, PageHeader } from '../components/ui'
 import { VIZ } from '../lib/viz'
 
 export default function Recurring() {
@@ -33,7 +33,7 @@ export default function Recurring() {
     return m
   }, [data])
 
-  if (loading && !data) return <PageLoader />
+  if (loading && !data) return <ListSkeleton rows={3} />
   if (error) return <ErrorBox message={error} onRetry={reload} />
   const templates = data?.templates ?? []
 

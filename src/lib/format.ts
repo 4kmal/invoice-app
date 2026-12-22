@@ -148,9 +148,20 @@ export function formatDate(s?: string | null): string {
 // Status
 // ---------------------------------------------------------------------------
 
-export function displayStatus(inv: Pick<Invoice, 'status' | 'due_date'>): DisplayStatus {
+export function displayStatus(inv: Pick<Invoice, 'status' | 'due_date'> & { amount_paid?: number; total?: number }): DisplayStatus {
   if (inv.status === 'unpaid' && inv.due_date && inv.due_date < todayISO()) return 'overdue'
+  if (inv.status === 'unpaid' && Number(inv.amount_paid) > 0) return 'partial'
   return inv.status
+}
+
+/** What's still owed on an invoice (total minus payments, never below 0). */
+export function balanceDue(inv: { total: number; amount_paid?: number | null }): number {
+  return Math.max(Math.round((Number(inv.total) - (Number(inv.amount_paid) || 0)) * 100) / 100, 0)
+}
+
+/** Like sumByCurrency, but adds up what's still owed (part-payments taken off). */
+export function sumOwedByCurrency<T extends { currency: string; total: number; amount_paid?: number | null }>(rows: T[]): [string, number][] {
+  return sumByCurrency(rows.map((r) => ({ currency: r.currency, total: balanceDue(r) })))
 }
 
 export function dueLabel(inv: Pick<Invoice, 'status' | 'due_date' | 'paid_at'>): string {

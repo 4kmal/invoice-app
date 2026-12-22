@@ -1,12 +1,14 @@
-import { lazy, Suspense, useEffect } from 'react'
-import { BrowserRouter, Navigate, Route, Routes, useNavigate, useParams } from 'react-router'
-import { AuthProvider, useAuth } from './context/AuthProvider'
+import { lazy, Suspense } from 'react'
+import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router'
+import { AuthProvider } from './context/AuthProvider'
 import { ProfileProvider } from './context/ProfileProvider'
 import { ToastProvider } from './context/ToastProvider'
 import { ThemeProvider } from './context/ThemeProvider'
 import { AppLayout } from './components/AppLayout'
 import AuthPage from './pages/AuthPage'
+import Landing from './pages/Landing'
 import ResetPassword from './pages/ResetPassword'
+import { Privacy, Terms } from './pages/Legal'
 import Dashboard from './pages/Dashboard'
 import Invoices from './pages/Invoices'
 import InvoiceEditor from './pages/InvoiceEditor'
@@ -30,16 +32,6 @@ function ViewRoute() {
   return <InvoiceView key={id} id={id!} />
 }
 
-/** Sends people who land from a password-reset email to the reset form. */
-function RecoveryRedirect() {
-  const { recovering } = useAuth()
-  const navigate = useNavigate()
-  useEffect(() => {
-    if (recovering && window.location.pathname !== '/reset-password') navigate('/reset-password', { replace: true })
-  }, [recovering, navigate])
-  return null
-}
-
 export default function App() {
   return (
     <BrowserRouter>
@@ -47,13 +39,14 @@ export default function App() {
         <ToastProvider>
           <AuthProvider>
             <ProfileProvider>
-              <RecoveryRedirect />
               <Routes>
                 <Route path="/login" element={<AuthPage />} />
                 <Route path="/reset-password" element={<ResetPassword />} />
+                <Route path="/privacy" element={<Privacy />} />
+                <Route path="/terms" element={<Terms />} />
                 {/* Public, no sign-in: a client opens the invoice you shared */}
                 <Route path="/i/:token" element={<SharedInvoice />} />
-                <Route element={<AppLayout />}>
+                <Route element={<AppLayout signedOutHome={<Landing />} />}>
                   <Route index element={<Dashboard />} />
                   <Route path="invoices" element={<Invoices />} />
                   <Route path="invoices/new" element={<EditorRoute />} />

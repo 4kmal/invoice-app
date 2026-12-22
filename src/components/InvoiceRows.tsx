@@ -1,72 +1,218 @@
 import { Link } from 'react-router'
-import { ChevronRight, Repeat } from 'lucide-react'
-import { displayStatus, dueLabel, formatDate, formatMoney } from '../lib/format'
+import { ArrowDown, ArrowUp, ChevronRight, Repeat } from 'lucide-react'
+import { balanceDue, displayStatus, dueLabel, formatDate, formatMoney } from '../lib/format'
 import type { InvoiceSummary } from '../lib/types'
-import { StatusBadge, cx } from './ui'
+import { Menu, StatusBadge, cx, type MenuItem } from './ui'
+
+export type SortKey = 'number' | 'client' | 'issued' | 'due' | 'amount'
+export interface SortState {
+  key: SortKey
+  dir: 'asc' | 'desc'
+}
+export const DEFAULT_SORT: SortState = { key: 'issued', dir: 'desc' }
+
+export function parseSort(s: string | null): SortState {
+  const [key, dir] = (s ?? '').split('_')
+  const keys: SortKey[] = ['number', 'client', 'issued', 'due', 'amount']
+  return keys.includes(key as SortKey) && (dir === 'asc' || dir === 'desc') ? { key: key as SortKey, dir } : DEFAULT_SORT
+}
+
+export const SORT_LABELS: Record<SortKey, string> = {
+  number: 'Invoice no.',
+  client: 'Client',
+  issued: 'Issue date',
+  due: 'Due date',
+  amount: 'Amount',
+}
+
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+
+/** Sorted copy. Missing due dates (on receipt) count as the issue date. */
+export function sortInvoices(rows: InvoiceSummary[], { key, dir }: SortState): InvoiceSummary[] {
+  const cmp = (a: InvoiceSummary, b: InvoiceSummary): number => {
+    switch (key) {
+      case 'number':
+        return collator.compare(a.number, b.number)
+      case 'client':
+        return collator.compare(a.client_name ?? '', b.client_name ?? '')
+      case 'due':
+        return (a.due_date ?? a.issue_date).localeCompare(b.due_date ?? b.issue_date)
+      case 'amount':
+        return Number(a.total) - Number(b.total)
+      default:
+        return a.issue_date.localeCompare(b.issue_date) || a.created_at.localeCompare(b.created_at)
+    }
+  }
+  const sign = dir === 'asc' ? 1 : -1
+  return [...rows].sort((a, b) => sign * cmp(a, b) || b.created_at.localeCompare(a.created_at))
+}
+
+interface RowsProps {
+  invoices: InvoiceSummary[]
+  compact?: boolean
+  sort?: SortState
+  onSort?: (s: SortState) => void
+  /** Selection: pass both to show checkboxes. */
+  selected?: ReadonlySet<string>
+  onSelect?: (ids: string[], on: boolean) => void
+  /** Phones show checkboxes only in select mode. */
+  selectMode?: boolean
+  actions?: (inv: InvoiceSummary) => MenuItem[]
+}
 
 /** Responsive invoice list: table on wide screens, stacked rows on phones. */
-export function InvoiceRows({ invoices, compact }: { invoices: InvoiceSummary[]; compact?: boolean }) {
+export function InvoiceRows({ invoices, compact, sort, onSort, selected, onSelect, selectMode, actions }: RowsProps) {
+  const selectable = !!selected && !!onSelect
+  const allOn = selectable && invoices.length > 0 && invoices.every((i) => selected.has(i.id))
+  const someOn = selectable && invoices.some((i) => selected.has(i.id))
+
+  const header = (key: SortKey, label: string, className?: string) => {
+    if (!sort || !onSort) return <th className={cx('py-3 font-medium', className)}>{label}</th>
+    const active = sort.key === key
+    const nextDir = active ? (sort.dir === 'asc' ? 'desc' : 'asc') : key === 'client' || key === 'number' ? 'asc' : 'desc'
+    return (
+      <th className={cx('py-3 font-medium', className)} aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+        <button
+          type="button"
+          onClick={() => onSort({ key, dir: nextDir })}
+          className={cx('inline-flex items-center gap-1 hover:text-zinc-900', active && 'text-zinc-900')}
+        >
+          {label}
+          {active && (sort.dir === 'asc' ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />)}
+        </button>
+      </th>
+    )
+  }
+
+  const amount = (inv: InvoiceSummary) => {
+    const owed = balanceDue(inv)
+    const partial = inv.status !== 'paid' && Number(inv.amount_paid) > 0
+    return (
+      <>
+        {formatMoney(inv.total, inv.currency)}
+        {partial && <span className="block text-xs font-normal text-zinc-500">{formatMoney(owed, inv.currency)} owed</span>}
+      </>
+    )
+  }
+
   return (
     <>
       <table className={cx('hidden w-full text-sm', compact ? 'xl:table' : 'md:table')}>
         <thead>
           <tr className="border-b border-zinc-200 text-left text-xs font-medium text-zinc-500">
-            <th className="py-3 pr-4 pl-5 font-medium">Invoice</th>
-            <th className="py-3 pr-4 font-medium">Client</th>
-            <th className="py-3 pr-4 font-medium">Issued</th>
-            <th className="py-3 pr-4 font-medium">Status</th>
-            <th className="py-3 pr-5 text-right font-medium">Amount</th>
+            {selectable && (
+              <th className="w-10 py-3 pl-5">
+                <input
+                  type="checkbox"
+                  aria-label="Select all shown"
+                  checked={allOn}
+                  ref={(el) => {
+                    if (el) el.indeterminate = someOn && !allOn
+                  }}
+                  onChange={(e) => onSelect(invoices.map((i) => i.id), e.target.checked)}
+                  className="size-4 rounded border-zinc-300 text-indigo-600"
+                />
+              </th>
+            )}
+            {header('number', 'Invoice', cx('pr-4', selectable ? 'pl-2' : 'pl-5'))}
+            {header('client', 'Client', 'pr-4')}
+            {header('issued', 'Issued', 'pr-4')}
+            {header('due', 'Status', 'pr-4')}
+            {header('amount', 'Amount', cx('text-right', actions ? 'pr-2' : 'pr-5'))}
+            {actions && <th className="w-12 pr-3" />}
           </tr>
         </thead>
         <tbody className="divide-y divide-zinc-100">
-          {invoices.map((inv) => (
-            <tr key={inv.id} className="group relative hover:bg-zinc-50">
-              <td className="py-3 pr-4 pl-5 font-medium text-zinc-900">
-                <Link to={`/invoices/${inv.id}`} className="inline-flex items-center gap-1.5 after:absolute after:inset-0">
-                  {inv.number}
-                  {inv.recurring_id && <Repeat className="size-3.5 text-zinc-400" aria-label="Created by a recurring schedule" />}
-                </Link>
-              </td>
-              <td className="max-w-[16rem] py-3 pr-4">
-                <p className="truncate text-zinc-900">{inv.client_name || '—'}</p>
-                {inv.client_company && <p className="truncate text-xs text-zinc-500">{inv.client_company}</p>}
-              </td>
-              <td className="py-3 pr-4 whitespace-nowrap text-zinc-600">{formatDate(inv.issue_date)}</td>
-              <td className="py-3 pr-4">
-                <div className="flex flex-col items-start gap-0.5">
-                  <StatusBadge status={displayStatus(inv)} />
-                  <span className="text-xs whitespace-nowrap text-zinc-500">{dueLabel(inv)}</span>
-                </div>
-              </td>
-              <td className="py-3 pr-5 text-right font-medium whitespace-nowrap text-zinc-900 tabular-nums">
-                {formatMoney(inv.total, inv.currency)}
-              </td>
-            </tr>
-          ))}
+          {invoices.map((inv) => {
+            const on = selectable && selected.has(inv.id)
+            return (
+              <tr key={inv.id} className={cx('group relative hover:bg-zinc-50', on && 'bg-indigo-50/40')}>
+                {selectable && (
+                  <td className="relative z-10 py-3 pl-5">
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${inv.number}`}
+                      checked={on}
+                      onChange={(e) => onSelect([inv.id], e.target.checked)}
+                      className="size-4 rounded border-zinc-300 text-indigo-600"
+                    />
+                  </td>
+                )}
+                <td className={cx('py-3 pr-4 font-medium text-zinc-900', selectable ? 'pl-2' : 'pl-5')}>
+                  <Link to={`/invoices/${inv.id}`} className="inline-flex items-center gap-1.5 after:absolute after:inset-0">
+                    {inv.number}
+                    {inv.recurring_id && <Repeat className="size-3.5 text-zinc-400" aria-label="Created by a recurring schedule" />}
+                  </Link>
+                </td>
+                <td className="max-w-[16rem] py-3 pr-4">
+                  <p className="truncate text-zinc-900">{inv.client_name || '—'}</p>
+                  {inv.client_company && <p className="truncate text-xs text-zinc-500">{inv.client_company}</p>}
+                </td>
+                <td className="py-3 pr-4 whitespace-nowrap text-zinc-600">{formatDate(inv.issue_date)}</td>
+                <td className="py-3 pr-4">
+                  <div className="flex flex-col items-start gap-0.5">
+                    <StatusBadge status={displayStatus(inv)} />
+                    <span className="text-xs whitespace-nowrap text-zinc-500">{dueLabel(inv)}</span>
+                  </div>
+                </td>
+                <td className={cx('py-3 text-right font-medium whitespace-nowrap text-zinc-900 tabular-nums', actions ? 'pr-2' : 'pr-5')}>
+                  {amount(inv)}
+                </td>
+                {actions && (
+                  <td className="relative z-10 py-3 pr-3">
+                    <Menu items={actions(inv)} label={`Actions for ${inv.number}`} />
+                  </td>
+                )}
+              </tr>
+            )
+          })}
         </tbody>
       </table>
 
       <ul className={cx('divide-y divide-zinc-100', compact ? 'xl:hidden' : 'md:hidden')}>
-        {invoices.map((inv) => (
-          <li key={inv.id}>
-            <Link to={`/invoices/${inv.id}`} className="flex items-center gap-3 px-4 py-3 active:bg-zinc-50">
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <p className="truncate font-medium text-zinc-900">{inv.client_name || 'No client'}</p>
-                  <StatusBadge status={displayStatus(inv)} />
+        {invoices.map((inv) => {
+          const on = selectable && selected.has(inv.id)
+          return (
+            <li key={inv.id} className={cx('flex items-center', on && 'bg-indigo-50/40')}>
+              {selectable && selectMode && (
+                <label className="flex self-stretch items-center pl-4">
+                  <input
+                    type="checkbox"
+                    aria-label={`Select ${inv.number}`}
+                    checked={on}
+                    onChange={(e) => onSelect([inv.id], e.target.checked)}
+                    className="size-5 rounded border-zinc-300 text-indigo-600"
+                  />
+                </label>
+              )}
+              <Link
+                to={`/invoices/${inv.id}`}
+                onClick={(e) => {
+                  // In select mode a tap selects instead of opening.
+                  if (selectable && selectMode) {
+                    e.preventDefault()
+                    onSelect([inv.id], !on)
+                  }
+                }}
+                className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 active:bg-zinc-50"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <p className="truncate font-medium text-zinc-900">{inv.client_name || 'No client'}</p>
+                    <StatusBadge status={displayStatus(inv)} />
+                  </div>
+                  <p className="mt-0.5 flex items-center gap-1 truncate text-xs text-zinc-500">
+                    {inv.number}
+                    {inv.recurring_id && <Repeat className="size-3 shrink-0" aria-label="Recurring" />}· {dueLabel(inv)}
+                  </p>
                 </div>
-                <p className="mt-0.5 flex items-center gap-1 truncate text-xs text-zinc-500">
-                  {inv.number}
-                  {inv.recurring_id && <Repeat className="size-3 shrink-0" aria-label="Recurring" />}· {dueLabel(inv)}
-                </p>
-              </div>
-              <p className="font-medium whitespace-nowrap text-zinc-900 tabular-nums">
-                {formatMoney(inv.total, inv.currency)}
-              </p>
-              <ChevronRight className="size-4 shrink-0 text-zinc-300" />
-            </Link>
-          </li>
-        ))}
+                <p className="text-right font-medium whitespace-nowrap text-zinc-900 tabular-nums">{amount(inv)}</p>
+                {!actions && <ChevronRight className="size-4 shrink-0 text-zinc-300" />}
+              </Link>
+              {actions && !selectMode && <Menu items={actions(inv)} label={`Actions for ${inv.number}`} className="pr-2" />}
+            </li>
+          )
+        })}
       </ul>
     </>
   )

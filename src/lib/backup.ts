@@ -1,0 +1,314 @@
+// Full-account backup (JSON) and restore, plus client CSV export/import.
+// Import only ever adds: nothing that exists is changed or removed.
+import { addPayments, listClients, listInvoices, listRecurring, saveClient, saveInvoice, saveRecurring, updateProfile } from './api'
+import { downloadCsv, parseCsv } from './csv'
+import { supabase } from './supabase'
+import { todayISO } from './format'
+import type { BusinessProfile, Client, ClientInput, Invoice, LineItem, Payment, RecurringTemplate } from './types'
+
+export interface BackupInvoice extends Invoice {
+  items: LineItem[]
+  payments: Pick<Payment, 'amount' | 'paid_on' | 'method' | 'reference'>[]
+}
+
+export interface BackupFile {
+  app: 'invoice-app'
+  version: 1
+  exported_at: string
+  profile: Omit<BusinessProfile, 'user_id'>
+  clients: Client[]
+  invoices: BackupInvoice[]
+  recurring: RecurringTemplate[]
+}
+
+function download(filename: string, content: string, type: string) {
+  const url = URL.createObjectURL(new Blob([content], { type }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+// ---------------------------------------------------------------------------
+// Export
+// ---------------------------------------------------------------------------
+
+export async function buildBackup(profile: BusinessProfile, includeLogo: boolean): Promise<BackupFile> {
+  const [clients, recurring, invRes] = await Promise.all([
+    listClients(),
+    listRecurring(),
+    supabase
+      .from('invoices')
+      .select('*, invoice_items(description, quantity, unit_price, position), payments(amount, paid_on, method, reference)')
+      .order('issue_date'),
+  ])
+  if (invRes.error) throw new Error(invRes.error.message)
+  type Row = Invoice & {
+    invoice_items: (LineItem & { position: number })[]
+    payments: BackupInvoice['payments'] | null
+  }
+  const invoices = ((invRes.data ?? []) as Row[]).map(({ invoice_items, payments, ...inv }) => ({
+    ...inv,
+    items: [...invoice_items]
+      .sort((a, b) => a.position - b.position)
+      .map(({ description, quantity, unit_price }) => ({ description, quantity: Number(quantity), unit_price: Number(unit_price) })),
+    payments: (payments ?? []).map((p) => ({ ...p, amount: Number(p.amount) })),
+  }))
+  const { user_id: _uid, ...rest } = profile
+  return {
+    app: 'invoice-app',
+    version: 1,
+    exported_at: new Date().toISOString(),
+    profile: { ...rest, logo_data: includeLogo ? rest.logo_data : null },
+    clients,
+    invoices,
+    recurring,
+  }
+}
+
+export async function downloadBackup(profile: BusinessProfile, includeLogo: boolean): Promise<BackupFile> {
+  const backup = await buildBackup(profile, includeLogo)
+  download(`invoice-app-backup-${todayISO()}.json`, JSON.stringify(backup, null, 2), 'application/json')
+  return backup
+}
+
+// ---------------------------------------------------------------------------
+// Import
+// ---------------------------------------------------------------------------
+
+/** Parses and checks a backup file; throws a readable error when it isn't one. */
+export function parseBackup(text: string): BackupFile {
+  let data: unknown
+  try {
+    data = JSON.parse(text)
+  } catch {
+    throw new Error("This file isn't valid JSON.")
+  }
+  const b = data as Partial<BackupFile>
+  if (!b || b.app !== 'invoice-app') throw new Error("This isn't an Invoice App backup file.")
+  if (b.version !== 1) throw new Error(`This backup is from a newer version (${String(b.version)}). Update the app and try again.`)
+  if (!Array.isArray(b.clients) || !Array.isArray(b.invoices) || !Array.isArray(b.recurring) || !b.profile) {
+    throw new Error('This backup file is incomplete.')
+  }
+  return b as BackupFile
+}
+
+export interface ImportResult {
+  clientsAdded: number
+  clientsMatched: number
+  invoicesAdded: number
+  recurringAdded: number
+  profileRestored: boolean
+  skipped: string[]
+}
+
+const norm = (s: string | null | undefined) => (s ?? '').trim().toLowerCase()
+
+/** Key used to spot a client that already exists: email, or name when there's no email. */
+const clientKey = (c: Pick<Client, 'name' | 'email'>) => (c.email ? `e:${norm(c.email)}` : `n:${norm(c.name)}`)
+
+/**
+ * Adds what's in the backup to the signed-in account.
+ * - Clients that already exist (same email, or same name without email) are reused.
+ * - Invoices whose number is already taken are skipped.
+ * - Recurring schedules are added paused, so nothing is created twice by surprise.
+ * - Business details are only filled in when yours are still blank.
+ */
+export async function importBackup(
+  backup: BackupFile,
+  profile: BusinessProfile,
+  onProgress?: (done: number, total: number) => void,
+): Promise<{ result: ImportResult; profile: BusinessProfile | null }> {
+  const result: ImportResult = { clientsAdded: 0, clientsMatched: 0, invoicesAdded: 0, recurringAdded: 0, profileRestored: false, skipped: [] }
+  const total = backup.clients.length + backup.invoices.length + backup.recurring.length
+  let done = 0
+  const tick = () => onProgress?.(++done, total)
+
+  // Business details: only into an empty profile.
+  let newProfile: BusinessProfile | null = null
+  if (!profile.business_name && backup.profile.business_name) {
+    const { next_invoice_number: _n, invoice_prefix: _p, ...details } = backup.profile
+    newProfile = await updateProfile(profile.user_id, { ...details, logo_data: details.logo_data ?? profile.logo_data })
+    result.profileRestored = true
+  }
+
+  // Clients
+  const existing = await listClients()
+  const byKey = new Map(existing.map((c) => [clientKey(c), c.id]))
+  const clientMap = new Map<string, string>() // backup id → id in this account
+  for (const c of backup.clients) {
+    const key = clientKey(c)
+    const found = byKey.get(key)
+    if (found) {
+      clientMap.set(c.id, found)
+      result.clientsMatched++
+    } else {
+      try {
+        const saved = await saveClient(clientInput(c))
+        clientMap.set(c.id, saved.id)
+        byKey.set(key, saved.id)
+        result.clientsAdded++
+      } catch (err) {
+        result.skipped.push(`Client “${c.name}”: ${(err as Error).message}`)
+      }
+    }
+    tick()
+  }
+
+  // Invoices
+  const taken = new Set((await listInvoices()).map((i) => i.number.toLowerCase()))
+  for (const inv of backup.invoices) {
+    tick()
+    if (taken.has(inv.number.toLowerCase())) {
+      result.skipped.push(`Invoice ${inv.number}: that number is already used.`)
+      continue
+    }
+    if (!inv.items?.length) {
+      result.skipped.push(`Invoice ${inv.number}: it has no line items.`)
+      continue
+    }
+    try {
+      const payments = inv.payments ?? []
+      // With payment rows, the database works out paid/part-paid; without them, keep the status as it was.
+      const usePayments = payments.length > 0
+      const id = await saveInvoice(
+        {
+          client_id: inv.client_id ? (clientMap.get(inv.client_id) ?? null) : null,
+          client_name: inv.client_name,
+          client_company: inv.client_company,
+          client_email: inv.client_email,
+          client_phone: inv.client_phone ?? null,
+          client_address: inv.client_address,
+          number: inv.number,
+          status: usePayments ? (inv.status === 'draft' ? 'draft' : 'unpaid') : inv.status,
+          issue_date: inv.issue_date,
+          due_date: inv.due_date,
+          currency: inv.currency,
+          tax_label: inv.tax_label,
+          tax_rate: Number(inv.tax_rate),
+          discount_type: inv.discount_type,
+          discount_value: Number(inv.discount_value),
+          notes: inv.notes,
+          terms: inv.terms,
+          paid_at: usePayments ? null : inv.paid_at,
+          payment_method: usePayments ? null : inv.payment_method,
+          payment_reference: usePayments ? null : inv.payment_reference,
+        },
+        inv.items,
+      )
+      if (usePayments) {
+        await addPayments(payments.map((p) => ({ invoice_id: id, amount: Number(p.amount), paid_on: p.paid_on, method: p.method, reference: p.reference })))
+      }
+      taken.add(inv.number.toLowerCase())
+      result.invoicesAdded++
+    } catch (err) {
+      result.skipped.push(`Invoice ${inv.number}: ${(err as Error).message}`)
+    }
+  }
+
+  // Recurring schedules (paused)
+  const existingRecurring = await listRecurring()
+  const recurringKey = (r: Pick<RecurringTemplate, 'name' | 'client_name'>) => `${norm(r.name)}|${norm(r.client_name)}`
+  const haveRecurring = new Set(existingRecurring.map(recurringKey))
+  for (const r of backup.recurring) {
+    tick()
+    if (haveRecurring.has(recurringKey(r))) {
+      result.skipped.push(`Recurring “${r.name || r.client_name}”: you already have one like it.`)
+      continue
+    }
+    try {
+      const { id: _id, user_id: _u, last_run_at: _l, last_error: _e, created_at: _c, ...rest } = r
+      await saveRecurring({ ...rest, client_id: r.client_id ? (clientMap.get(r.client_id) ?? null) : null, active: false })
+      result.recurringAdded++
+    } catch (err) {
+      result.skipped.push(`Recurring “${r.name || r.client_name}”: ${(err as Error).message}`)
+    }
+  }
+
+  return { result, profile: newProfile }
+}
+
+function clientInput(c: Client): ClientInput {
+  return {
+    name: c.name,
+    company: c.company,
+    email: c.email,
+    phone: c.phone,
+    address: c.address,
+    notes: c.notes,
+    default_currency: c.default_currency ?? null,
+    default_tax_label: c.default_tax_label ?? null,
+    default_tax_rate: c.default_tax_rate ?? null,
+    default_due_days: c.default_due_days ?? null,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Clients CSV
+// ---------------------------------------------------------------------------
+
+const CLIENT_COLUMNS = ['Name', 'Company', 'Email', 'Phone', 'Address', 'Notes'] as const
+
+export async function downloadClientsCsv(): Promise<number> {
+  const clients = await listClients()
+  downloadCsv(`clients-${todayISO()}.csv`, [
+    [...CLIENT_COLUMNS],
+    ...clients.map((c) => [c.name, c.company, c.email, c.phone, c.address, c.notes]),
+  ])
+  return clients.length
+}
+
+export interface ClientCsvRow {
+  name: string
+  company: string | null
+  email: string | null
+  phone: string | null
+  address: string | null
+  notes: string | null
+}
+
+/** Reads a clients CSV. Column order doesn't matter; headers are matched by name (Name is required). */
+export function parseClientsCsv(text: string): ClientCsvRow[] {
+  const [header, ...rows] = parseCsv(text).filter((r) => r.some((v) => v.trim()))
+  if (!header) throw new Error('The file is empty.')
+  const idx = (name: string) => header.findIndex((h) => norm(h) === name)
+  const col = {
+    name: idx('name'),
+    company: idx('company'),
+    email: idx('email'),
+    phone: idx('phone'),
+    address: idx('address'),
+    notes: idx('notes'),
+  }
+  if (col.name < 0) throw new Error('No “Name” column found. The first row must be the column headings.')
+  const get = (r: string[], i: number) => (i >= 0 ? r[i]?.trim() || null : null)
+  return rows
+    .map((r) => ({
+      name: get(r, col.name) ?? '',
+      company: get(r, col.company),
+      email: get(r, col.email),
+      phone: get(r, col.phone),
+      address: get(r, col.address),
+      notes: get(r, col.notes),
+    }))
+    .filter((r) => r.name)
+}
+
+export async function importClients(rows: ClientCsvRow[]): Promise<{ added: number; skipped: number }> {
+  const existing = await listClients()
+  const keys = new Set(existing.map(clientKey))
+  let added = 0
+  let skipped = 0
+  for (const r of rows) {
+    const key = clientKey(r)
+    if (keys.has(key)) {
+      skipped++
+      continue
+    }
+    await saveClient(r)
+    keys.add(key)
+    added++
+  }
+  return { added, skipped }
+}

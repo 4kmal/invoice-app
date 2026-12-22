@@ -8,13 +8,33 @@ import {
   type ReactNode,
   type TextareaHTMLAttributes,
 } from 'react'
-import { Bold, Eye, EyeOff, Loader2, X } from 'lucide-react'
+import { Bold, Eye, EyeOff, Loader2, MoreHorizontal, X } from 'lucide-react'
 import type { DisplayStatus } from '../lib/types'
 import { toggleBold } from '../lib/richtext'
 
 export function cx(...classes: (string | false | null | undefined)[]): string {
   return classes.filter(Boolean).join(' ')
 }
+
+// ---------------------------------------------------------------------------
+// Accessibility helpers
+// ---------------------------------------------------------------------------
+
+/** Keyboard focus ring: indigo outline with a gap, lighter on dark backgrounds. */
+export const focusRing =
+  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 dark:focus-visible:outline-indigo-400'
+
+/** Same ring drawn inside the element, for controls flush against an edge or in a scrolling list. */
+export const focusRingInset =
+  'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indigo-600 dark:focus-visible:outline-indigo-400'
+
+/**
+ * Grows a small icon button's hit area to at least 44px on touch screens with an
+ * invisible ::after, so the visible button (and desktop layouts) stay the same size.
+ * The element needs to be positioned (relative/absolute) for the ::after to anchor to it.
+ */
+export const touchTarget =
+  "pointer-coarse:after:absolute pointer-coarse:after:top-1/2 pointer-coarse:after:left-1/2 pointer-coarse:after:size-11 pointer-coarse:after:-translate-1/2 pointer-coarse:after:content-['']"
 
 // ---------------------------------------------------------------------------
 // Buttons
@@ -31,14 +51,16 @@ const VARIANTS: Record<Variant, string> = {
   success: 'bg-emerald-600 text-white shadow-sm hover:bg-emerald-500 disabled:bg-emerald-400',
 }
 const SIZES: Record<Size, string> = {
-  sm: 'h-8 gap-1.5 rounded-lg px-2.5 text-xs',
-  md: 'h-10 gap-2 rounded-lg px-3.5 text-sm',
+  // On touch screens min-height wins over h-*, giving a 44px target; mouse layouts keep their size.
+  sm: 'h-8 gap-1.5 rounded-lg px-2.5 text-xs pointer-coarse:min-h-11',
+  md: 'h-10 gap-2 rounded-lg px-3.5 text-sm pointer-coarse:min-h-11',
 }
 
 export function buttonClass(variant: Variant = 'primary', size: Size = 'md', className?: string): string {
   return cx(
     'inline-flex shrink-0 items-center justify-center font-medium whitespace-nowrap transition-colors',
-    'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:cursor-not-allowed',
+    focusRing,
+    'disabled:cursor-not-allowed',
     VARIANTS[variant],
     SIZES[size],
     className,
@@ -72,8 +94,9 @@ export function Button({ variant, size, loading, className, children, disabled, 
 export const inputClass = cx(
   'block w-full rounded-lg border-0 bg-surface px-3 py-2 text-sm text-zinc-900 shadow-sm',
   'ring-1 ring-inset ring-zinc-300 placeholder:text-zinc-400',
-  'focus:ring-2 focus:ring-inset focus:ring-indigo-600 focus:outline-none',
+  'focus:ring-2 focus:ring-inset focus:ring-indigo-600 focus:outline-none dark:focus:ring-indigo-400',
   'disabled:bg-zinc-50 disabled:text-zinc-500',
+  'pointer-coarse:min-h-11',
 )
 
 /** Password field with a show/hide (eye) toggle. */
@@ -88,7 +111,10 @@ export function PasswordInput({ className, ...rest }: Omit<InputHTMLAttributes<H
         aria-label={visible ? 'Hide password' : 'Show password'}
         aria-pressed={visible}
         title={visible ? 'Hide password' : 'Show password'}
-        className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-lg text-zinc-400 hover:text-zinc-700 focus-visible:text-zinc-700 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indigo-600"
+        className={cx(
+          'absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-lg text-zinc-400 hover:text-zinc-700 focus-visible:text-zinc-700 pointer-coarse:w-11',
+          focusRingInset,
+        )}
       >
         {visible ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
       </button>
@@ -144,7 +170,11 @@ export function RichTextarea({ value, onValueChange, toolbar = true, className, 
         onClick={applyBold}
         title="Bold (Ctrl+B)"
         aria-label="Make selected text bold"
-        className="absolute top-1.5 right-1.5 flex size-7 items-center justify-center rounded-md text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+        className={cx(
+          'absolute top-1.5 right-1.5 flex size-7 items-center justify-center rounded-md text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900',
+          focusRing,
+          touchTarget,
+        )}
       >
         <Bold className="size-4" />
       </button>
@@ -186,7 +216,7 @@ export function Toggle({
   onChange: (v: boolean) => void
 }) {
   return (
-    <label className={cx('flex cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-sm ring-1',
+    <label className={cx('flex cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-sm ring-1 pointer-coarse:min-h-11',
       checked ? 'bg-indigo-50/50 ring-indigo-200' : 'ring-zinc-200')}>
       <span className="min-w-0">
         <span className="block text-zinc-700">{label}</span>
@@ -197,7 +227,7 @@ export function Toggle({
         role="switch"
         aria-checked={checked}
         onClick={() => onChange(!checked)}
-        className={cx('relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors', checked ? 'bg-indigo-600' : 'bg-zinc-300')}
+        className={cx('relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors', focusRing, checked ? 'bg-indigo-600' : 'bg-zinc-300')}
       >
         <span className={cx('absolute top-0.5 size-4 rounded-full bg-white shadow transition-transform', checked ? 'translate-x-4.5' : 'translate-x-0.5')} />
       </button>
@@ -245,12 +275,343 @@ export function PageLoader() {
   )
 }
 
+// ---------------------------------------------------------------------------
+// Skeletons (first load)
+// ---------------------------------------------------------------------------
+
+export function Skeleton({ className }: { className?: string }) {
+  return <div aria-hidden className={cx('animate-pulse rounded-md bg-zinc-200/70 dark:bg-zinc-200/40', className)} />
+}
+
+/** Page title + a card of list rows. */
+export function ListSkeleton({ rows = 6, header = true }: { rows?: number; header?: boolean }) {
+  return (
+    <div role="status" aria-label="Loading">
+      {header && (
+        <div className="mb-6 space-y-2">
+          <Skeleton className="h-7 w-40" />
+          <Skeleton className="h-4 w-64" />
+        </div>
+      )}
+      <Card className="divide-y divide-zinc-100">
+        {Array.from({ length: rows }, (_, i) => (
+          <div key={i} className="flex items-center gap-4 px-5 py-4">
+            <Skeleton className="h-4 w-20" />
+            <div className="flex-1 space-y-1.5">
+              <Skeleton className="h-4 w-1/3" />
+              <Skeleton className="h-3 w-1/5" />
+            </div>
+            <Skeleton className="h-5 w-14" />
+            <Skeleton className="h-4 w-20" />
+          </div>
+        ))}
+      </Card>
+    </div>
+  )
+}
+
+/** Page title + a row of stat tiles + a large card. */
+export function StatSkeleton({ tiles = 4 }: { tiles?: number }) {
+  return (
+    <div role="status" aria-label="Loading">
+      <div className="mb-6 space-y-2">
+        <Skeleton className="h-7 w-40" />
+        <Skeleton className="h-4 w-64" />
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {Array.from({ length: tiles }, (_, i) => (
+          <Card key={i} className="space-y-3 p-5">
+            <Skeleton className="h-3 w-24" />
+            <Skeleton className="h-7 w-32" />
+          </Card>
+        ))}
+      </div>
+      <Card className="mt-6 space-y-3 p-5">
+        <Skeleton className="h-4 w-40" />
+        <Skeleton className="h-48 w-full" />
+      </Card>
+    </div>
+  )
+}
+
+/** Two-column document page (invoice view). */
+export function DocSkeleton() {
+  return (
+    <div role="status" aria-label="Loading">
+      <div className="mb-6 flex items-end justify-between gap-4">
+        <div className="space-y-2">
+          <Skeleton className="h-7 w-48" />
+          <Skeleton className="h-4 w-32" />
+        </div>
+        <div className="flex gap-2">
+          <Skeleton className="h-10 w-24" />
+          <Skeleton className="h-10 w-24" />
+        </div>
+      </div>
+      <Card className="space-y-4 p-8">
+        <div className="flex justify-between">
+          <Skeleton className="h-10 w-32" />
+          <Skeleton className="h-10 w-40" />
+        </div>
+        <Skeleton className="h-24 w-full" />
+        <Skeleton className="h-40 w-full" />
+      </Card>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Suggestions list, combobox and menu
+// ---------------------------------------------------------------------------
+
+/** A floating list of choices; keyboard state is owned by the caller. */
+export function SuggestionList<T>({
+  items,
+  active,
+  onPick,
+  onHover,
+  render,
+  getKey,
+  className,
+  id,
+}: {
+  items: T[]
+  active: number
+  onPick: (item: T) => void
+  onHover?: (index: number) => void
+  render: (item: T, active: boolean) => ReactNode
+  getKey: (item: T) => string
+  className?: string
+  id?: string
+}) {
+  const listRef = useRef<HTMLUListElement>(null)
+  useEffect(() => {
+    listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: 'nearest' })
+  }, [active])
+  if (items.length === 0) return null
+  return (
+    <ul
+      ref={listRef}
+      id={id}
+      role="listbox"
+      className={cx(
+        'absolute z-30 mt-1 max-h-64 w-full overflow-y-auto rounded-lg bg-surface py-1 text-sm shadow-lg ring-1 ring-zinc-200',
+        className,
+      )}
+    >
+      {items.map((item, i) => (
+        <li
+          key={getKey(item)}
+          data-index={i}
+          role="option"
+          aria-selected={i === active}
+          onMouseDown={(e) => e.preventDefault()} // keep focus in the input
+          onMouseEnter={() => onHover?.(i)}
+          onClick={() => onPick(item)}
+          className={cx('cursor-pointer px-3 py-2 pointer-coarse:py-3', i === active ? 'bg-indigo-50 text-indigo-900' : 'text-zinc-700')}
+        >
+          {render(item, i === active)}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** Arrow-key / Enter / Escape handling for a SuggestionList. Returns true when the key was used. */
+export function listKeyDown(
+  e: { key: string; preventDefault: () => void; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean },
+  count: number,
+  active: number,
+  setActive: (i: number) => void,
+  pick: () => void,
+  close: () => void,
+): boolean {
+  if (count === 0 || e.ctrlKey || e.metaKey || e.altKey) return false
+  if (e.key === 'ArrowDown') setActive((active + 1) % count)
+  else if (e.key === 'ArrowUp') setActive((active - 1 + count) % count)
+  else if (e.key === 'Enter') pick()
+  else if (e.key === 'Escape') close()
+  else return false
+  e.preventDefault()
+  return true
+}
+
+/** Searchable picker: type to filter, arrows to move, Enter to pick. */
+export function Combobox<T>({
+  id,
+  items,
+  selected,
+  onSelect,
+  getKey,
+  getLabel,
+  matches,
+  render,
+  placeholder,
+  clearLabel,
+}: {
+  id?: string
+  items: T[]
+  selected: T | null
+  onSelect: (item: T | null) => void
+  getKey: (item: T) => string
+  getLabel: (item: T) => string
+  matches: (item: T, query: string) => boolean
+  render?: (item: T) => ReactNode
+  placeholder?: string
+  /** Shown as the first option when something is selected, to clear it. */
+  clearLabel?: string
+}) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [active, setActive] = useState(0)
+  const q = query.trim().toLowerCase()
+  const filtered = (q ? items.filter((i) => matches(i, q)) : items).slice(0, 50)
+  type Opt = { kind: 'clear' } | { kind: 'item'; item: T }
+  const options: Opt[] = [
+    ...(selected && clearLabel ? [{ kind: 'clear' as const }] : []),
+    ...filtered.map((item) => ({ kind: 'item' as const, item })),
+  ]
+
+  const choose = (opt: Opt | undefined) => {
+    if (!opt) return
+    onSelect(opt.kind === 'clear' ? null : opt.item)
+    setOpen(false)
+    setQuery('')
+  }
+
+  return (
+    <div className="relative">
+      <input
+        id={id}
+        role="combobox"
+        aria-expanded={open}
+        aria-autocomplete="list"
+        autoComplete="off"
+        value={open ? query : selected ? getLabel(selected) : ''}
+        placeholder={selected ? getLabel(selected) : placeholder}
+        onFocus={() => {
+          setOpen(true)
+          setActive(0)
+        }}
+        onBlur={() => {
+          setOpen(false)
+          setQuery('')
+        }}
+        onChange={(e) => {
+          setQuery(e.target.value)
+          setActive(0)
+          setOpen(true)
+        }}
+        onKeyDown={(e) => {
+          if (!open && e.key === 'ArrowDown') return setOpen(true)
+          listKeyDown(e, options.length, active, setActive, () => choose(options[active]), () => setOpen(false))
+        }}
+        className={inputClass}
+      />
+      {open && (
+        <SuggestionList
+          items={options}
+          active={active}
+          onHover={setActive}
+          onPick={choose}
+          getKey={(o) => (o.kind === 'clear' ? '__clear' : getKey(o.item))}
+          render={(o) =>
+            o.kind === 'clear' ? <span className="text-zinc-500">{clearLabel}</span> : render ? render(o.item) : getLabel(o.item)
+          }
+        />
+      )}
+      {open && options.length === 0 && (
+        <p className="absolute z-30 mt-1 w-full rounded-lg bg-surface px-3 py-2 text-sm text-zinc-500 shadow-lg ring-1 ring-zinc-200">
+          No matches.
+        </p>
+      )}
+    </div>
+  )
+}
+
+export interface MenuItem {
+  label: string
+  icon?: ReactNode
+  onClick: () => void
+  danger?: boolean
+  hidden?: boolean
+}
+
+/** A ⋯ button that opens a small list of actions. */
+export function Menu({ items, label = 'More actions', className }: { items: MenuItem[]; label?: string; className?: string }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false)
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+  const shown = items.filter((i) => !i.hidden)
+  return (
+    <div ref={ref} className={cx('relative', className)}>
+      <button
+        type="button"
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title={label}
+        onClick={(e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          setOpen((o) => !o)
+        }}
+        className={cx(
+          'relative flex size-8 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700',
+          focusRing,
+          touchTarget,
+        )}
+      >
+        <MoreHorizontal className="size-4" />
+      </button>
+      {open && (
+        <div
+          role="menu"
+          className="absolute right-0 z-30 mt-1 w-48 rounded-lg bg-surface py-1 text-sm shadow-lg ring-1 ring-zinc-200"
+        >
+          {shown.map((item) => (
+            <button
+              key={item.label}
+              role="menuitem"
+              type="button"
+              onClick={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                setOpen(false)
+                item.onClick()
+              }}
+              className={cx(
+                'flex w-full items-center gap-2 px-3 py-2 text-left pointer-coarse:py-3',
+                focusRingInset,
+                item.danger ? 'text-red-600 hover:bg-red-50 focus-visible:bg-red-50' : 'text-zinc-700 hover:bg-zinc-50 focus-visible:bg-zinc-50',
+              )}
+            >
+              {item.icon}
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
     <div className="rounded-xl bg-red-50 p-4 text-sm text-red-700 ring-1 ring-red-200">
       <p>{message}</p>
       {onRetry && (
-        <button onClick={onRetry} className="mt-2 font-medium underline underline-offset-2">
+        <button onClick={onRetry} className={cx('relative mt-2 rounded-sm font-medium underline underline-offset-2', focusRing, touchTarget)}>
           Try again
         </button>
       )}
@@ -285,12 +646,14 @@ const STATUS_STYLES: Record<DisplayStatus, string> = {
   draft: 'bg-zinc-100 text-zinc-700 ring-zinc-500/20',
   unpaid: 'bg-amber-50 text-amber-800 ring-amber-600/20',
   overdue: 'bg-red-50 text-red-700 ring-red-600/20',
+  partial: 'bg-sky-50 text-sky-800 ring-sky-600/20',
   paid: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20',
 }
 const STATUS_LABELS: Record<DisplayStatus, string> = {
   draft: 'Draft',
   unpaid: 'Unpaid',
   overdue: 'Overdue',
+  partial: 'Part-paid',
   paid: 'Paid',
 }
 
@@ -354,7 +717,11 @@ export function Modal({
       >
         <div className="flex items-center justify-between border-b border-zinc-100 px-5 py-4">
           <h2 className="text-base font-semibold text-zinc-900">{title}</h2>
-          <button onClick={onClose} className="rounded-md p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600" aria-label="Close">
+          <button
+            onClick={onClose}
+            className={cx('relative rounded-md p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600', focusRing, touchTarget)}
+            aria-label="Close"
+          >
             <X className="size-5" />
           </button>
         </div>

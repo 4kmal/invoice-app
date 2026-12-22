@@ -1,9 +1,11 @@
+import type { ReactNode } from 'react'
 import { NavLink, Link, Outlet, Navigate, useLocation } from 'react-router'
 import { LayoutDashboard, FileText, Users, Settings, Plus, LogOut, ChartColumn, Moon, Sun } from 'lucide-react'
 import { useAuth } from '../context/AuthProvider'
 import { useProfile } from '../context/ProfileProvider'
 import { useTheme } from '../context/ThemeProvider'
 import { SambalLogo } from './SambalLogo'
+import { GlobalShortcuts } from './Shortcuts'
 import { buttonClass, cx, ErrorBox, PageLoader } from './ui'
 
 const NAV = [
@@ -40,17 +42,24 @@ export function ThemeToggle({ className }: { className?: string }) {
   )
 }
 
-/** Signed-in shell: sidebar on desktop, top bar + bottom tabs on phones. */
-export function AppLayout() {
+/**
+ * Signed-in shell: sidebar on desktop, top bar + bottom tabs on phones.
+ * Signed out, `/` shows `signedOutHome` (the public landing page); any other page goes to /login.
+ */
+export function AppLayout({ signedOutHome }: { signedOutHome?: ReactNode }) {
   const { user, loading, signOut } = useAuth()
   const { profile, error, reload } = useProfile()
   const location = useLocation()
 
   if (loading) return <PageLoader />
-  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />
+  if (!user) {
+    if (location.pathname === '/' && signedOutHome) return signedOutHome
+    return <Navigate to="/login" replace state={{ from: location.pathname }} />
+  }
 
   return (
     <div className="min-h-dvh bg-zinc-50 print:bg-white">
+      <GlobalShortcuts />
       {/* Desktop sidebar */}
       <aside className="fixed inset-y-0 left-0 hidden w-60 flex-col border-r border-zinc-200 bg-surface px-4 py-5 lg:flex print:hidden">
         <Link to="/" className="px-2">
@@ -77,6 +86,9 @@ export function AppLayout() {
             </NavLink>
           ))}
         </nav>
+        <p className="px-2 pb-3 text-xs text-zinc-400">
+          Press <kbd className="rounded bg-zinc-100 px-1 font-mono ring-1 ring-zinc-200 ring-inset">?</kbd> for shortcuts
+        </p>
         <div className="border-t border-zinc-100 pt-4">
           <p className="truncate px-2 text-xs text-zinc-500" title={user.email}>
             {user.email}

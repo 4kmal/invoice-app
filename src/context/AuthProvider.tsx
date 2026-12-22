@@ -1,51 +1,57 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
-import type { Session, User } from '@supabase/supabase-js'
-import { supabase } from '../lib/supabase'
+import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react'
+import { authClient } from '../lib/authClient'
+import { clearSupabaseToken } from '../lib/supabase'
+
+export interface AuthUser {
+  id: string
+  email: string
+  name: string
+  image?: string | null
+  emailVerified: boolean
+}
 
 interface AuthState {
-  session: Session | null
-  user: User | null
+  user: AuthUser | null
   loading: boolean
-  /** True after the user arrives from a password-reset email link. */
-  recovering: boolean
-  clearRecovering: () => void
+  /** Re-read the session (after signing in or out without a page load). */
+  refresh: () => Promise<void>
   signOut: () => Promise<void>
 }
 
 const AuthContext = createContext<AuthState | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState<Session | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [recovering, setRecovering] = useState(false)
+  const { data, isPending, refetch } = authClient.useSession()
+  const user: AuthUser | null = data?.user
+    ? {
+        id: data.user.id,
+        email: data.user.email,
+        name: data.user.name,
+        image: data.user.image,
+        emailVerified: data.user.emailVerified,
+      }
+    : null
 
+  // A different user (or none) means the cached Supabase token belongs to someone else.
+  const lastUserId = useRef<string | null | undefined>(undefined)
   useEffect(() => {
-    let active = true
-    supabase.auth.getSession().then(({ data }) => {
-      if (!active) return
-      setSession(data.session)
-      setLoading(false)
-    })
-    // Keep this callback synchronous: awaiting Supabase calls inside it can deadlock the client.
-    const { data } = supabase.auth.onAuthStateChange((event, next) => {
-      setSession(next)
-      setLoading(false)
-      if (event === 'PASSWORD_RECOVERY') setRecovering(true)
-    })
-    return () => {
-      active = false
-      data.subscription.unsubscribe()
-    }
-  }, [])
+    if (isPending) return
+    const id = user?.id ?? null
+    if (lastUserId.current !== undefined && lastUserId.current !== id) clearSupabaseToken()
+    lastUserId.current = id
+  }, [user?.id, isPending])
 
   const value: AuthState = {
-    session,
-    user: session?.user ?? null,
-    loading,
-    recovering,
-    clearRecovering: () => setRecovering(false),
+    user,
+    loading: isPending,
+    refresh: async () => {
+      clearSupabaseToken()
+      await refetch()
+    },
     signOut: async () => {
-      await supabase.auth.signOut()
+      await authClient.signOut()
+      clearSupabaseToken()
+      await refetch()
     },
   }
 

@@ -134,6 +134,7 @@ type Inv = {
   due_date: string | null
   currency: string
   total: number
+  amount_paid: number | null
   client_name: string | null
   client_email: string | null
   share_token: string
@@ -143,7 +144,7 @@ async function loadInvoice(db: SupabaseClient, id: string | null): Promise<Inv |
   if (!id) return null
   const { data } = await db
     .from('invoices')
-    .select('id, number, status, due_date, currency, total, client_name, client_email, share_token')
+    .select('id, number, status, due_date, currency, total, amount_paid, client_name, client_email, share_token')
     .eq('id', id)
     .maybeSingle()
   return (data as Inv) ?? null
@@ -157,6 +158,12 @@ const money = (n: number, currency: string) => {
     return `${currency} ${Number(n).toFixed(2)}`
   }
 }
+/** What's still owed, plus "(of RM 5,000)" when part of it has been paid. */
+const balanceText = (inv: Inv) => {
+  const paid = Number(inv.amount_paid) || 0
+  if (paid <= 0 || paid >= Number(inv.total)) return money(inv.total, inv.currency)
+  return `${money(Number(inv.total) - paid, inv.currency)} (of ${money(inv.total, inv.currency)})`
+}
 const date = (iso: string | null) =>
   iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : 'on receipt'
 
@@ -168,7 +175,7 @@ function telegramText(kind: string, inv: Inv): string {
     kind === 'invoice_created'
       ? `🧾 <b>${esc(inv.number)}</b> was created for ${who}: <b>${amount}</b>, due ${date(inv.due_date)}${inv.status === 'draft' ? ' (saved as a draft for you to review)' : ''}.`
       : kind === 'invoice_overdue'
-        ? `⏰ <b>${esc(inv.number)}</b> is overdue: <b>${amount}</b> from ${who} was due ${date(inv.due_date)}.`
+        ? `⏰ <b>${esc(inv.number)}</b> is overdue: <b>${balanceText(inv)}</b> from ${who} was due ${date(inv.due_date)}.`
         : `✅ <b>${esc(inv.number)}</b> is paid: <b>${amount}</b> from ${who}.`
   return `${head}\n<a href="${link}">Open in Invoice App</a>`
 }
@@ -193,7 +200,7 @@ async function sendReminder(
   overdue: boolean,
 ) {
   const biz = profile.business_name || 'Your supplier'
-  const amount = money(inv.total, inv.currency)
+  const amount = balanceText(inv)
   const link = `${APP_URL}/i/${inv.share_token}`
   const subject = overdue
     ? `Overdue: invoice ${inv.number} from ${biz} (due ${date(inv.due_date)})`

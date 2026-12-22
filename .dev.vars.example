@@ -1,0 +1,8 @@
+# Copy to .dev.vars (gitignored) for `npm run dev`. Same names as the Worker's secrets.
+APP_URL=http://localhost:5173
+BETTER_AUTH_SECRET=
+GOOGLE_CLIENT_SECRET=
+SUPABASE_JWT_SECRET=
+RESEND_API_KEY=
+# Supabase → Connect → Session pooler URI (with the database password)
+CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_DB=

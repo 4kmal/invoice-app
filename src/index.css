@@ -65,6 +65,11 @@
   --color-emerald-700: oklch(80% 0.13 165);
   --color-emerald-800: oklch(86% 0.1 165);
 
+  --color-sky-50: oklch(26% 0.05 235);
+  --color-sky-200: oklch(38% 0.08 235);
+  --color-sky-700: oklch(80% 0.11 235);
+  --color-sky-800: oklch(86% 0.09 235);
+
   --logo-steam: #e4e4e7;
   --viz-surface: oklch(20.5% 0.006 286);
   --viz-track: #1f3a5c;
@@ -130,6 +135,49 @@ html {
 
 body {
   @apply bg-zinc-50 text-zinc-900 antialiased;
+}
+
+/*
+ * Keyboard focus for anything without its own ring (plain links, nav links, bare buttons).
+ * In the base layer, so a component's focus-visible:* utilities still win.
+ */
+@layer base {
+  :where(a[href], button, summary, [role="button"], [tabindex]:not([tabindex="-1"])):focus-visible {
+    outline: 2px solid var(--color-indigo-600);
+    outline-offset: 2px;
+  }
+  /* Rounds the ring around inline text links (links with their own rounded-* keep theirs). */
+  a[href]:focus-visible {
+    border-radius: 0.25rem;
+  }
+  .dark :where(a[href], button, summary, [role="button"], [tabindex]:not([tabindex="-1"])):focus-visible {
+    outline-color: var(--color-indigo-400);
+  }
+  @media (forced-colors: active) {
+    :focus-visible {
+      outline: 2px solid Highlight !important;
+    }
+  }
+}
+
+/*
+ * Reduced motion: no decorative animation or transitions. Spinners keep turning (slowly),
+ * because a still spinner looks like a frozen page; skeleton pulses just stay put.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+  .animate-spin {
+    animation-duration: 1.5s !important;
+    animation-iteration-count: infinite !important;
+  }
 }
 
 /* Pixel sambal logo (SambalLogo.tsx): steam rises a pixel at a time, the chilli glints now and then. */

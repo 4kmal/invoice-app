@@ -1,7 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
-import { ArrowLeft, Eye, Plus, Trash2 } from 'lucide-react'
-import { getInvoice, listClients, saveClient, saveInvoice } from '../lib/api'
+import { ArrowLeft, Eye, History, Plus, Trash2 } from 'lucide-react'
+import { serializeDraft, useDraftAutosave } from '../lib/useDraftAutosave'
+import { MOD_LABEL, useHotkeys } from '../lib/useHotkeys'
+import { useAuth } from '../context/AuthProvider'
+import { getInvoice, listClients, listItemHistory, saveClient, saveInvoice, type ItemSuggestion } from '../lib/api'
 import { addDaysISO, allCurrencies, COMMON_CURRENCIES, currencyName, daysBetween, formatMoney, todayISO } from '../lib/format'
 import { errorMessage } from '../lib/supabase'
 import { computeTotals, lineAmount } from '../lib/totals'
@@ -10,7 +13,10 @@ import type { BusinessProfile, Client, DiscountType, DocData, InvoiceStatus, Inv
 import { useLoadedProfile, useProfile } from '../context/ProfileProvider'
 import { useToast } from '../context/ToastProvider'
 import { InvoiceDocument, PaperPreview } from '../components/InvoiceDocument'
-import { Button, buttonClass, Card, cx, ErrorBox, Field, inputClass, Modal, PageHeader, PageLoader, RichTextarea } from '../components/ui'
+import {
+  Button, buttonClass, Card, Combobox, cx, ErrorBox, Field, inputClass, listKeyDown, Modal, PageHeader, RichTextarea, Skeleton,
+  SuggestionList,
+} from '../components/ui'
 
 interface ItemRow {
   key: string
@@ -115,7 +121,9 @@ export default function InvoiceEditor({ id }: { id?: string }) {
   const navigate = useNavigate()
   const toast = useToast()
   const [params] = useSearchParams()
+  const { user } = useAuth()
   const clientsQ = useAsync(listClients, [])
+  const itemHistoryQ = useAsync(listItemHistory, [])
 
   const [form, setForm] = useState<FormState | null>(() => (isNew ? blankForm(profile) : null))
   const [items, setItems] = useState<ItemRow[]>(() => (isNew ? [newRow()] : []))
@@ -124,24 +132,33 @@ export default function InvoiceEditor({ id }: { id?: string }) {
   const [saveToBook, setSaveToBook] = useState(true)
   const [saving, setSaving] = useState<InvoiceStatus | null>(null)
   const [previewOpen, setPreviewOpen] = useState(false)
+  // "Using Acme's defaults" note, with what it replaced (for Undo).
+  const [defaultsNote, setDefaultsNote] = useState<{ name: string; summary: string; prev: Partial<FormState> } | null>(null)
+  // Line-item suggestions: which row's list is open and the highlighted entry.
+  const [suggest, setSuggest] = useState<{ rowKey: string; active: number } | null>(null)
+  // What was loaded, to tell whether anything changed (null while loading).
+  const [baseline, setBaseline] = useState<string | null>(() =>
+    isNew && !params.get('client') ? serializeDraft(blankForm(profile), stripKeys([newRow()])) : null,
+  )
 
   // Load an existing invoice
   useEffect(() => {
     if (!id) return
     getInvoice(id)
       .then((inv) => {
-        setForm(formFromInvoice(inv))
-        setItems(
-          inv.invoice_items.length
-            ? inv.invoice_items.map((i) =>
-                newRow({
-                  description: i.description,
-                  quantity: String(Number(i.quantity)),
-                  unit_price: String(Number(i.unit_price)),
-                }),
-              )
-            : [newRow()],
-        )
+        const f = formFromInvoice(inv)
+        const rows = inv.invoice_items.length
+          ? inv.invoice_items.map((i) =>
+              newRow({
+                description: i.description,
+                quantity: String(Number(i.quantity)),
+                unit_price: String(Number(i.unit_price)),
+              }),
+            )
+          : [newRow()]
+        setForm(f)
+        setItems(rows)
+        setBaseline(serializeDraft(f, stripKeys(rows)))
       })
       .catch((err) => setLoadError(errorMessage(err)))
   }, [id])
@@ -153,8 +170,28 @@ export default function InvoiceEditor({ id }: { id?: string }) {
   useEffect(() => {
     if (!preselect || !clientsQ.data) return
     const c = clientsQ.data.find((x) => x.id === preselect)
-    if (c) setForm((f) => (f && !f.client_id ? { ...f, ...clientFields(c) } : f))
+    const f = blankForm(profile)
+    const next = c ? { ...f, ...clientFields(c), ...clientDefaults(f, c).patch } : f
+    setForm((cur) => (cur && !cur.client_id ? next : cur))
+    setBaseline(serializeDraft(next, stripKeys([newRow()])))
+    // profile is stable for the life of the editor
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preselect, clientsQ.data])
+
+  const draft = useDraftAutosave<FormState, Omit<ItemRow, 'key'>>({
+    userId: user?.id ?? 'anon',
+    docId: id,
+    form,
+    items: stripKeys(items),
+    baseline,
+  })
+
+  // Shortcuts (handlers are filled in below, once the form is loaded).
+  const keys = useRef<{ save?: () => void; addLine?: () => void }>({})
+  useHotkeys([
+    { combo: 'mod+s', handler: () => keys.current.save?.() },
+    { combo: 'mod+enter', handler: () => keys.current.addLine?.() },
+  ])
 
   const docData: DocData | null = useMemo(() => {
     if (!form) return null
@@ -165,7 +202,7 @@ export default function InvoiceEditor({ id }: { id?: string }) {
   }, [form, items])
 
   if (loadError) return <ErrorBox message={loadError} />
-  if (!form || !docData) return <PageLoader />
+  if (!form || !docData) return <EditorSkeleton />
 
   const totals = computeTotals(docData.items, form.discount_type, num(form.discount_value), num(form.tax_rate))
   const money = (n: number) => formatMoney(n, form.currency)
@@ -176,15 +213,41 @@ export default function InvoiceEditor({ id }: { id?: string }) {
   const setItem = (key: string, patch: Partial<ItemRow>) =>
     setItems((rows) => rows.map((r) => (r.key === key ? { ...r, ...patch } : r)))
 
-  function pickClient(clientId: string) {
-    const c = clients.find((x) => x.id === clientId)
-    setForm((f) =>
-      f
-        ? c
-          ? { ...f, ...clientFields(c) }
-          : { ...f, client_id: null, client_name: '', client_company: '', client_email: '', client_phone: '', client_address: '' }
-        : f,
-    )
+  function pickClient(c: Client | null) {
+    if (!c) {
+      setDefaultsNote(null)
+      setForm((f) =>
+        f ? { ...f, client_id: null, client_name: '', client_company: '', client_email: '', client_phone: '', client_address: '' } : f,
+      )
+      return
+    }
+    // A new invoice or draft takes the client's own currency / tax / due days (only the ones they have).
+    const { patch, prev, summary } = isNew || form?.status === 'draft' ? clientDefaults(form!, c) : { patch: {}, prev: {}, summary: '' }
+    setDefaultsNote(summary ? { name: c.name, summary, prev } : null)
+    setForm((f) => (f ? { ...f, ...clientFields(c), ...patch } : f))
+  }
+
+  function undoClientDefaults() {
+    if (!defaultsNote) return
+    const prev = defaultsNote.prev
+    setForm((f) => (f ? { ...f, ...prev } : f))
+    setDefaultsNote(null)
+  }
+
+  // Suggestions for the line item being typed (matches on the first line).
+  function suggestionsFor(row: ItemRow): ItemSuggestion[] {
+    const [title, ...rest] = row.description.split('\n')
+    const q = title.trim().toLowerCase()
+    if (rest.length || q.length < 2 || !itemHistoryQ.data) return []
+    return itemHistoryQ.data
+      .filter((s) => s.title.toLowerCase().includes(q) && s.description !== row.description)
+      .slice(0, 6)
+  }
+
+  function pickSuggestion(rowKey: string, s: ItemSuggestion) {
+    const rate = s.rates[form!.currency]
+    setItem(rowKey, { description: s.description, ...(rate !== undefined && { unit_price: String(rate) }) })
+    setSuggest(null)
   }
 
   function setIssueDate(date: string) {
@@ -223,7 +286,12 @@ export default function InvoiceEditor({ id }: { id?: string }) {
         rows.map((r) => ({ description: r.description.trim(), quantity: num(r.quantity), unit_price: num(r.unit_price) })),
       )
       if (isNew) void reloadProfile() // the next auto-number moved on
-      toast.success(isNew ? 'Invoice created.' : 'Invoice saved.')
+      draft.finish()
+      // A new invoice often comes in a batch: offer the next one straight away.
+      toast.success(
+        isNew ? 'Invoice created.' : 'Invoice saved.',
+        isNew ? { action: { label: 'New invoice', onClick: () => navigate('/invoices/new') } } : undefined,
+      )
       navigate(`/invoices/${savedId}`)
     } catch (err) {
       setFormError(errorMessage(err))
@@ -233,6 +301,28 @@ export default function InvoiceEditor({ id }: { id?: string }) {
   }
 
   const isDraft = form.status === 'draft'
+
+  function addLine() {
+    const row = newRow()
+    setItems((r) => [...r, row])
+    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(`[data-row="${row.key}"] textarea`)?.focus())
+  }
+
+  function restoreDraft() {
+    const d = draft.restore()
+    if (!d) return
+    setForm(d.form)
+    setItems(d.items.length ? d.items.map((r) => newRow(r)) : [newRow()])
+  }
+
+  keys.current = {
+    save: () => {
+      if (saving) return
+      void save(isNew || isDraft ? 'draft' : form.status)
+    },
+    addLine,
+  }
+
   const actions = (
     <>
       <Button variant="secondary" className="xl:hidden" onClick={() => setPreviewOpen(true)}>
@@ -271,6 +361,19 @@ export default function InvoiceEditor({ id }: { id?: string }) {
         actions={<div className="hidden flex-wrap gap-2 sm:flex">{actions}</div>}
       />
 
+      {draft.pending && (
+        <div className="mb-6 flex flex-col gap-3 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200 sm:flex-row sm:items-center sm:justify-between">
+          <p className="flex items-center gap-2">
+            <History className="size-4 shrink-0" />
+            You have unsaved changes from {relativeTime(draft.pending.savedAt)}. Restore them?
+          </p>
+          <div className="flex gap-2">
+            <Button size="sm" variant="secondary" onClick={draft.discard}>Discard</Button>
+            <Button size="sm" onClick={restoreDraft}>Restore</Button>
+          </div>
+        </div>
+      )}
+
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <div className="space-y-6">
           {/* Client */}
@@ -279,17 +382,37 @@ export default function InvoiceEditor({ id }: { id?: string }) {
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Saved client" className="sm:col-span-2">
                 {(fid) => (
-                  <select id={fid} value={form.client_id ?? ''} onChange={(e) => pickClient(e.target.value)} className={inputClass}>
-                    <option value="">{clients.length ? 'New or one-off client…' : 'No saved clients yet'}</option>
-                    {clients.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                        {c.company ? ` (${c.company})` : ''}
-                      </option>
-                    ))}
-                  </select>
+                  <Combobox
+                    id={fid}
+                    items={clients}
+                    selected={clients.find((c) => c.id === form.client_id) ?? null}
+                    onSelect={pickClient}
+                    getKey={(c) => c.id}
+                    getLabel={(c) => (c.company ? `${c.name} (${c.company})` : c.name)}
+                    matches={(c, q) => [c.name, c.company, c.email].some((v) => v?.toLowerCase().includes(q))}
+                    render={(c) => (
+                      <span className="block min-w-0">
+                        <span className="block truncate font-medium">{c.name}</span>
+                        {(c.company || c.email) && (
+                          <span className="block truncate text-xs text-zinc-500">{[c.company, c.email].filter(Boolean).join(' · ')}</span>
+                        )}
+                      </span>
+                    )}
+                    placeholder={clients.length ? 'Search saved clients, or type a new one below…' : 'No saved clients yet'}
+                    clearLabel="New or one-off client"
+                  />
                 )}
               </Field>
+              {defaultsNote && (
+                <p className="-mt-2 flex flex-wrap items-center gap-x-2 text-xs text-zinc-500 sm:col-span-2">
+                  <span>
+                    Using {defaultsNote.name}’s defaults: <span className="text-zinc-700">{defaultsNote.summary}</span>
+                  </span>
+                  <button type="button" onClick={undoClientDefaults} className="font-medium text-indigo-600 hover:underline">
+                    Undo
+                  </button>
+                </p>
+              )}
               <Field label="Client name">
                 {(fid) => (
                   <input id={fid} value={form.client_name} onChange={(e) => set('client_name', e.target.value)}
@@ -407,17 +530,58 @@ export default function InvoiceEditor({ id }: { id?: string }) {
               {items.map((row, idx) => (
                 <div
                   key={row.key}
+                  data-row={row.key}
                   className="grid grid-cols-[4.5rem_minmax(0,1fr)_minmax(0,1fr)_2rem] items-center gap-2 border-b border-zinc-100 pb-4 last:border-0 sm:grid-cols-[minmax(0,1fr)_4.5rem_7.5rem_7rem_2rem] sm:border-0 sm:pb-0"
                 >
-                  <RichTextarea
-                    toolbar={false}
-                    aria-label={`Item ${idx + 1} description`}
-                    value={row.description}
-                    rows={Math.min(4, Math.max(1, row.description.split('\n').length))}
-                    onValueChange={(v) => setItem(row.key, { description: v })}
-                    placeholder={'e.g. Website redesign\nDetails on the next line (optional)'}
-                    className={cx(inputClass, 'col-span-4 resize-none sm:col-span-1')}
-                  />
+                  <div className="relative col-span-4 sm:col-span-1">
+                    <RichTextarea
+                      toolbar={false}
+                      aria-label={`Item ${idx + 1} description`}
+                      aria-autocomplete="list"
+                      value={row.description}
+                      rows={Math.min(4, Math.max(1, row.description.split('\n').length))}
+                      onValueChange={(v) => {
+                        setItem(row.key, { description: v })
+                        setSuggest({ rowKey: row.key, active: 0 })
+                      }}
+                      onBlur={() => setSuggest(null)}
+                      onKeyDown={(e) => {
+                        if (suggest?.rowKey !== row.key) return
+                        const list = suggestionsFor(row)
+                        listKeyDown(
+                          e,
+                          list.length,
+                          suggest.active,
+                          (i) => setSuggest({ rowKey: row.key, active: i }),
+                          () => list[suggest.active] && pickSuggestion(row.key, list[suggest.active]),
+                          () => setSuggest(null),
+                        )
+                      }}
+                      placeholder={'e.g. Website redesign\nDetails on the next line (optional)'}
+                      className={cx(inputClass, 'resize-none')}
+                    />
+                    {suggest?.rowKey === row.key && (
+                      <SuggestionList
+                        items={suggestionsFor(row)}
+                        active={suggest.active}
+                        onHover={(i) => setSuggest({ rowKey: row.key, active: i })}
+                        onPick={(s) => pickSuggestion(row.key, s)}
+                        getKey={(s) => s.title}
+                        render={(s) => {
+                          const rate = s.rates[form.currency]
+                          const other = Object.entries(s.rates)[0]
+                          return (
+                            <span className="flex items-baseline justify-between gap-3">
+                              <span className="min-w-0 truncate">{s.title}</span>
+                              <span className="shrink-0 text-xs text-zinc-500 tabular-nums">
+                                {rate !== undefined ? money(rate) : other ? formatMoney(other[1], other[0]) : ''}
+                              </span>
+                            </span>
+                          )
+                        }}
+                      />
+                    )}
+                  </div>
                   <input
                     aria-label={`Item ${idx + 1} quantity`}
                     inputMode="decimal"
@@ -448,10 +612,12 @@ export default function InvoiceEditor({ id }: { id?: string }) {
               ))}
             </div>
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-              <Button variant="ghost" size="sm" className="text-indigo-600" onClick={() => setItems((r) => [...r, newRow()])}>
+              <Button variant="ghost" size="sm" className="text-indigo-600" onClick={addLine} title={`Add line (${MOD_LABEL}+Enter)`}>
                 <Plus className="size-4" /> Add line
               </Button>
-              <p className="text-xs text-zinc-400">Enter adds a detail line (e.g. a project URL). Ctrl+B makes selected text bold.</p>
+              <p className="text-xs text-zinc-400">
+                Enter adds a detail line (e.g. a project URL). {MOD_LABEL}+B makes selected text bold, {MOD_LABEL}+Enter adds a line.
+              </p>
             </div>
 
             <div className="mt-6 grid gap-6 border-t border-zinc-100 pt-5 sm:grid-cols-2">
@@ -556,6 +722,34 @@ export default function InvoiceEditor({ id }: { id?: string }) {
   )
 }
 
+/**
+ * The client's own invoice defaults as a form patch: only the fields the client sets, and only where they
+ * differ from the form. `prev` holds the replaced values (for Undo); `summary` reads e.g. "MYR · SST 8% · due in 30 days".
+ */
+function clientDefaults(f: FormState, c: Client): { patch: Partial<FormState>; prev: Partial<FormState>; summary: string } {
+  const patch: Partial<FormState> = {}
+  const parts: string[] = []
+  if (c.default_currency && c.default_currency !== f.currency) {
+    patch.currency = c.default_currency
+    parts.push(c.default_currency)
+  }
+  const rate = c.default_tax_rate === null ? null : String(Number(c.default_tax_rate) || '')
+  if ((c.default_tax_label && c.default_tax_label !== f.tax_label) || (rate !== null && rate !== f.tax_rate)) {
+    if (c.default_tax_label) patch.tax_label = c.default_tax_label
+    if (rate !== null) patch.tax_rate = rate
+    parts.push(`${c.default_tax_label ?? f.tax_label} ${Number(rate ?? f.tax_rate) || 0}%`)
+  }
+  if (c.default_due_days !== null) {
+    const due = c.default_due_days > 0 ? addDaysISO(f.issue_date, c.default_due_days) : ''
+    if (due !== f.due_date) {
+      patch.due_date = due
+      parts.push(c.default_due_days > 0 ? `due in ${c.default_due_days} days` : 'due on receipt')
+    }
+  }
+  const prev = Object.fromEntries(Object.keys(patch).map((k) => [k, f[k as keyof FormState]])) as Partial<FormState>
+  return { patch, prev, summary: parts.join(' · ') }
+}
+
 function clientFields(
   c: Client,
 ): Pick<FormState, 'client_id' | 'client_name' | 'client_company' | 'client_email' | 'client_phone' | 'client_address'> {
@@ -567,6 +761,37 @@ function clientFields(
     client_phone: c.phone ?? '',
     client_address: c.address ?? '',
   }
+}
+
+function EditorSkeleton() {
+  return (
+    <div role="status" aria-label="Loading" className="grid items-start gap-6 xl:grid-cols-2">
+      <div className="space-y-6">
+        <Skeleton className="h-7 w-48" />
+        {[3, 2, 3].map((n, i) => (
+          <Card key={i} className="space-y-3 p-5">
+            <Skeleton className="h-4 w-24" />
+            {Array.from({ length: n }, (_, j) => <Skeleton key={j} className="h-9 w-full" />)}
+          </Card>
+        ))}
+      </div>
+      <Skeleton className="hidden aspect-[1/1.414] w-full xl:block" />
+    </div>
+  )
+}
+
+function stripKeys(rows: ItemRow[]): Omit<ItemRow, 'key'>[] {
+  return rows.map(({ description, quantity, unit_price }) => ({ description, quantity, unit_price }))
+}
+
+function relativeTime(ms: number): string {
+  const mins = Math.round((Date.now() - ms) / 60_000)
+  if (mins < 1) return 'just now'
+  if (mins < 60) return `${mins} min ago`
+  const hours = Math.round(mins / 60)
+  if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`
+  const days = Math.round(hours / 24)
+  return `${days} day${days === 1 ? '' : 's'} ago`
 }
 
 function toDraftFields(f: FormState) {

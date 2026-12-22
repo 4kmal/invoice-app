@@ -2,10 +2,11 @@
 // Loaded on demand (see lib/pdf.ts) so the PDF engine isn't in the main bundle.
 import { Document, Image, Link, Page, StyleSheet, Text, View } from '@react-pdf/renderer'
 import { formatDate, formatMoneyPdf } from '../lib/format'
-import { computeTotals, lineAmount, splitDescription } from '../lib/totals'
+import { computeTotals, lineAmount, round2, splitDescription } from '../lib/totals'
 import { POWERED_BY, selectedPaymentLogos, type PaymentLogoKey } from '../lib/branding'
 import { boldSegments } from '../lib/richtext'
 import type { BusinessProfile, DocData, DocMode } from '../lib/types'
+import { invoiceTheme } from '../lib/invoiceTheme'
 // Inlined (data URLs) so the PDF engine never has to fetch them.
 import exepertLogo from '../assets/exepert-logo.jpg?inline'
 import cimb from '../assets/payments/cimb.png?inline'
@@ -143,12 +144,21 @@ export function InvoicePdfDocument({
   const money = (n: number) => formatMoneyPdf(n, data.currency)
   const receipt = mode === 'receipt'
   const paid = data.status === 'paid'
+  const amountPaid = Number(data.amount_paid) || 0
+  const partPaid = !paid && !receipt && amountPaid > 0
+  const owed = Math.max(round2(totals.total - amountPaid), 0)
   const contact = [profile.email, profile.phone, profile.website].filter(Boolean).join('  ·  ')
   const paymentLogos = selectedPaymentLogos(profile.payment_logos).map((l) => ({
     src: PAYMENT_LOGO_DATA[l.key],
     square: l.shape === 'square',
   }))
   const docTitle = `${receipt ? 'Receipt' : 'Invoice'} ${data.number}`
+  const theme = invoiceTheme(profile)
+  const bold = theme.layout === 'bold'
+  const minimal = theme.layout === 'minimal'
+  const labelColor = minimal ? { color: theme.accentText } : {}
+  const onBand = bold ? { color: theme.onAccent } : {}
+  const onBandSoft = bold ? { color: theme.onAccent, opacity: 0.8 } : {}
 
   const meta: [string, string][] = receipt
     ? [
@@ -168,39 +178,55 @@ export function InvoicePdfDocument({
   return (
     <Document title={docTitle} author={profile.business_name ?? undefined} creator="Invoice App">
       <Page size="A4" style={s.page}>
-        <View style={s.between}>
+        <View style={[s.between, bold ? { margin: -42, marginBottom: 0, padding: 42, paddingTop: 30, paddingBottom: 24, backgroundColor: theme.accent } : {}]}>
           <View style={{ flex: 1, paddingRight: 24 }}>
-            {profile.logo_data ? <Image src={profile.logo_data} style={s.logo} /> : null}
-            <Text style={[s.bold, { fontSize: 12, color: C.ink }]}>{profile.business_name || 'Your business name'}</Text>
-            {profile.address ? <Text style={s.muted}>{profile.address}</Text> : null}
-            {contact ? <Text style={s.muted}>{contact}</Text> : null}
-            {profile.tax_id ? <Text style={s.muted}>{profile.tax_id}</Text> : null}
+            {profile.logo_data ? (
+              <Image src={profile.logo_data} style={[s.logo, bold ? { backgroundColor: '#ffffff', padding: 4 } : {}]} />
+            ) : null}
+            <Text style={[s.bold, { fontSize: 12, color: C.ink }, onBand]}>{profile.business_name || 'Your business name'}</Text>
+            {profile.address ? <Text style={[s.muted, onBandSoft]}>{profile.address}</Text> : null}
+            {contact ? <Text style={[s.muted, onBandSoft]}>{contact}</Text> : null}
+            {profile.tax_id ? <Text style={[s.muted, onBandSoft]}>{profile.tax_id}</Text> : null}
           </View>
           <View style={s.headerRight}>
-            <Text style={s.title}>{receipt ? 'Receipt' : 'Invoice'}</Text>
+            <Text
+              style={[
+                s.title,
+                { color: bold ? theme.onAccent : theme.accentText },
+                minimal ? { fontFamily: 'Helvetica', letterSpacing: 2, textTransform: 'uppercase', fontSize: 20 } : {},
+              ]}
+            >
+              {receipt ? 'Receipt' : 'Invoice'}
+            </Text>
             <View style={{ marginTop: 8 }}>
               {meta.map(([k, v]) => (
                 <View key={k} style={s.metaRow}>
-                  <Text style={s.metaKey}>{k}</Text>
-                  <Text style={s.metaVal}>{v}</Text>
+                  <Text style={[s.metaKey, onBandSoft]}>{k}</Text>
+                  <Text style={[s.metaVal, onBand]}>{v}</Text>
                 </View>
               ))}
             </View>
           </View>
         </View>
 
-        <View style={s.parties}>
+        <View style={[s.parties, theme.layout === 'classic' ? {} : { borderTopWidth: 0, paddingTop: 0 }]}>
           <View style={{ flex: 1, paddingRight: 24 }}>
-            <Text style={s.label}>{receipt ? 'Received from' : 'Bill to'}</Text>
+            <Text style={[s.label, labelColor]}>{receipt ? 'Received from' : 'Bill to'}</Text>
             <Text style={[s.bold, { fontSize: 10.5, color: C.ink, marginTop: 3 }]}>{data.client_name || 'Client'}</Text>
             {data.client_company ? <Text>{data.client_company}</Text> : null}
             {data.client_address ? <Text style={s.muted}>{data.client_address}</Text> : null}
             {data.client_email ? <Text style={s.muted}>{data.client_email}</Text> : null}
             {data.client_phone ? <Text style={s.muted}>{data.client_phone}</Text> : null}
           </View>
-          <View style={s.dueBox}>
-            <Text style={s.label}>{receipt ? 'Amount paid' : 'Amount due'}</Text>
-            <Text style={s.dueAmount}>{money(receipt || !paid ? totals.total : 0)}</Text>
+          <View
+            style={[
+              s.dueBox,
+              bold ? { backgroundColor: theme.tint } : {},
+              minimal ? { backgroundColor: 'transparent', paddingHorizontal: 0 } : {},
+            ]}
+          >
+            <Text style={[s.label, labelColor]}>{receipt ? 'Amount paid' : 'Amount due'}</Text>
+            <Text style={[s.dueAmount, bold ? { color: theme.accentText } : {}]}>{money(receipt ? totals.total : paid ? 0 : partPaid ? owed : totals.total)}</Text>
             {!receipt && !paid ? (
               <Text style={[s.muted, { fontSize: 8 }]}>
                 {data.due_date ? `by ${formatDate(data.due_date)}` : 'on receipt'}
@@ -210,16 +236,16 @@ export function InvoicePdfDocument({
         </View>
 
         <View style={{ marginTop: 22 }}>
-          <View style={[s.row, s.th]} fixed>
-            <Text style={[s.label, s.colDesc]}>Description</Text>
-            <Text style={[s.label, s.colQty]}>Qty</Text>
-            <Text style={[s.label, s.colRate]}>Rate</Text>
-            <Text style={[s.label, s.colAmt]}>Amount</Text>
+          <View style={[s.row, s.th, minimal ? { borderBottomWidth: 0 } : {}]} fixed>
+            <Text style={[s.label, labelColor, s.colDesc]}>Description</Text>
+            <Text style={[s.label, labelColor, s.colQty]}>Qty</Text>
+            <Text style={[s.label, labelColor, s.colRate]}>Rate</Text>
+            <Text style={[s.label, labelColor, s.colAmt]}>Amount</Text>
           </View>
           {data.items.map((item, i) => {
             const [title, details] = splitDescription(item.description)
             return (
-            <View key={i} style={[s.row, s.td]} wrap={false}>
+            <View key={i} style={[s.row, s.td, minimal ? { borderBottomWidth: 0 } : {}]} wrap={false}>
               <View style={s.colDesc}>
                 <Text style={{ color: C.ink }}>{rich(title)}</Text>
                 {details ? <Text style={{ color: C.muted, fontSize: 8 }}>{rich(details)}</Text> : null}
@@ -245,10 +271,25 @@ export function InvoicePdfDocument({
           {Number(data.tax_rate) > 0 ? (
             <TotalLine label={`${data.tax_label || 'Tax'} (${Number(data.tax_rate)}%)`} value={money(totals.tax)} />
           ) : null}
-          <View style={s.grand}>
+          <View
+            style={[
+              s.grand,
+              bold ? { borderTopWidth: 0, backgroundColor: theme.accent, color: theme.onAccent, borderRadius: 4, padding: 6, paddingHorizontal: 8 } : {},
+              minimal ? { borderTopWidth: 1, borderTopColor: C.line } : {},
+            ]}
+          >
             <Text>Total</Text>
             <Text>{money(totals.total)}</Text>
           </View>
+          {partPaid ? (
+            <>
+              <TotalLine label="Amount paid" value={`-${money(amountPaid)}`} />
+              <View style={[s.totalLine, { color: C.ink, fontFamily: 'Helvetica-Bold' }]}>
+                <Text>Balance due</Text>
+                <Text>{money(owed)}</Text>
+              </View>
+            </>
+          ) : null}
           {receipt || paid ? (
             <>
               <TotalLine label="Amount paid" value={`-${money(totals.total)}`} />
@@ -263,12 +304,12 @@ export function InvoicePdfDocument({
 
         <View style={s.blocks}>
           <View style={s.blocksLeft}>
-            {data.notes ? <PdfBlock title="Notes" body={data.notes} /> : null}
-            {data.terms ? <PdfBlock title="Terms" body={data.terms} /> : null}
+            {data.notes ? <PdfBlock title="Notes" body={data.notes} labelColor={labelColor.color} /> : null}
+            {data.terms ? <PdfBlock title="Terms" body={data.terms} labelColor={labelColor.color} /> : null}
           </View>
           {!receipt && !paid && (profile.payment_details || paymentLogos.length > 0) ? (
             <View style={s.blocksRight}>
-              <PdfBlock title="Payment instructions" body={profile.payment_details ?? ''} logos={paymentLogos} />
+              <PdfBlock title="Payment instructions" body={profile.payment_details ?? ''} logos={paymentLogos} labelColor={labelColor.color} />
             </View>
           ) : null}
         </View>
@@ -300,14 +341,16 @@ function PdfBlock({
   title,
   body,
   logos = [],
+  labelColor,
 }: {
   title: string
   body: string
   logos?: { src: string; square: boolean }[]
+  labelColor?: string
 }) {
   return (
     <View style={s.block} wrap={false}>
-      <Text style={s.label}>{title}</Text>
+      <Text style={[s.label, labelColor ? { color: labelColor } : {}]}>{title}</Text>
       {logos.length > 0 ? (
         <View style={s.logoRow}>
           {logos.map((l, i) => (

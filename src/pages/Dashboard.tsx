@@ -5,13 +5,14 @@ import {
 import type { ReactNode } from 'react'
 import { listInvoices } from '../lib/api'
 import { goalProgress, taxReserve } from '../lib/analytics'
-import { displayStatus, formatMoney, formatMoneyWhole, parseISODate, sumByCurrency, todayISO } from '../lib/format'
+import { displayStatus, formatMoney, formatMoneyWhole, parseISODate, sumByCurrency, sumOwedByCurrency, todayISO } from '../lib/format'
 import { VIZ } from '../lib/viz'
 import type { BusinessProfile, InvoiceSummary } from '../lib/types'
 import { useAsync } from '../lib/useAsync'
 import { useLoadedProfile } from '../context/ProfileProvider'
 import { InvoiceRows } from '../components/InvoiceRows'
-import { buttonClass, Card, EmptyState, ErrorBox, PageHeader, PageLoader } from '../components/ui'
+import { useHiddenIds } from '../lib/useUndoableDelete'
+import { buttonClass, Card, EmptyState, ErrorBox, PageHeader, StatSkeleton } from '../components/ui'
 
 function greeting(): string {
   const h = new Date().getHours()
@@ -21,10 +22,11 @@ function greeting(): string {
 export default function Dashboard() {
   const profile = useLoadedProfile()
   const { data: invoices, error, loading, reload } = useAsync(listInvoices, [])
+  const hidden = useHiddenIds()
 
-  if (loading && !invoices) return <PageLoader />
+  if (loading && !invoices) return <StatSkeleton />
   if (error) return <ErrorBox message={error} onRetry={reload} />
-  const all = invoices ?? []
+  const all = (invoices ?? []).filter((i) => !hidden.has(i.id))
 
   const today = todayISO()
   const monthStart = `${today.slice(0, 7)}-01`
@@ -69,7 +71,7 @@ export default function Dashboard() {
           icon={<Clock className="size-4" />}
           tone="amber"
           label="Outstanding"
-          amounts={sumByCurrency(unpaid)}
+          amounts={sumOwedByCurrency(unpaid)}
           currency={profile.default_currency}
           sub={`${unpaid.length} unpaid invoice${unpaid.length === 1 ? '' : 's'}`}
         />
@@ -77,7 +79,7 @@ export default function Dashboard() {
           icon={<AlertTriangle className="size-4" />}
           tone="red"
           label="Overdue"
-          amounts={sumByCurrency(overdue)}
+          amounts={sumOwedByCurrency(overdue)}
           currency={profile.default_currency}
           sub={`${overdue.length} invoice${overdue.length === 1 ? '' : 's'} past due`}
         />

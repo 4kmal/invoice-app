@@ -49,7 +49,10 @@ export function sortInvoices(rows: InvoiceSummary[], { key, dir }: SortState): I
 
 interface RowsProps {
   invoices: InvoiceSummary[]
+  /** Dashboard cards: table only on xl screens, without the Issued column until 2xl. */
   compact?: boolean
+  /** Narrow panels: always the stacked list, never the table. */
+  listOnly?: boolean
   sort?: SortState
   onSort?: (s: SortState) => void
   /** Selection: pass both to show checkboxes. */
@@ -61,7 +64,9 @@ interface RowsProps {
 }
 
 /** Responsive invoice list: table on wide screens, stacked rows on phones. */
-export function InvoiceRows({ invoices, compact, sort, onSort, selected, onSelect, selectMode, actions }: RowsProps) {
+export function InvoiceRows({ invoices, compact, listOnly, sort, onSort, selected, onSelect, selectMode, actions }: RowsProps) {
+  // Compact tables drop the Issued column until there is room for it (Status already shows the due date).
+  const issuedCol = compact ? 'hidden 2xl:table-cell' : undefined
   const selectable = !!selected && !!onSelect
   const allOn = selectable && invoices.length > 0 && invoices.every((i) => selected.has(i.id))
   const someOn = selectable && invoices.some((i) => selected.has(i.id))
@@ -97,7 +102,7 @@ export function InvoiceRows({ invoices, compact, sort, onSort, selected, onSelec
 
   return (
     <>
-      <table className={cx('hidden w-full text-sm', compact ? 'xl:table' : 'md:table')}>
+      <table className={cx('hidden w-full text-sm', !listOnly && (compact ? 'xl:table' : 'md:table'))}>
         <thead>
           <tr className="border-b border-zinc-200 text-left text-xs font-medium text-zinc-500">
             {selectable && (
@@ -116,7 +121,7 @@ export function InvoiceRows({ invoices, compact, sort, onSort, selected, onSelec
             )}
             {header('number', 'Invoice', cx('pr-4', selectable ? 'pl-2' : 'pl-5'))}
             {header('client', 'Client', 'pr-4')}
-            {header('issued', 'Issued', 'pr-4')}
+            {header('issued', 'Issued', cx('pr-4', issuedCol))}
             {header('due', 'Status', 'pr-4')}
             {header('amount', 'Amount', cx('text-right', actions ? 'pr-2' : 'pr-5'))}
             {actions && <th className="w-12 pr-3" />}
@@ -138,17 +143,18 @@ export function InvoiceRows({ invoices, compact, sort, onSort, selected, onSelec
                     />
                   </td>
                 )}
-                <td className={cx('py-3 pr-4 font-medium text-zinc-900', selectable ? 'pl-2' : 'pl-5')}>
+                <td className={cx('py-3 pr-4 font-medium whitespace-nowrap text-zinc-900', selectable ? 'pl-2' : 'pl-5')}>
                   <Link to={`/invoices/${inv.id}`} className="inline-flex items-center gap-1.5 after:absolute after:inset-0">
                     {inv.number}
                     {inv.recurring_id && <Repeat className="size-3.5 text-zinc-400" aria-label="Created by a recurring schedule" />}
                   </Link>
                 </td>
-                <td className="max-w-[16rem] py-3 pr-4">
+                {/* w-full + max-w-0: the client column takes the space left over and truncates, so other columns never clip. */}
+                <td className="w-full max-w-0 py-3 pr-4">
                   <p className="truncate text-zinc-900">{inv.client_name || '—'}</p>
                   {inv.client_company && <p className="truncate text-xs text-zinc-500">{inv.client_company}</p>}
                 </td>
-                <td className="py-3 pr-4 whitespace-nowrap text-zinc-600">{formatDate(inv.issue_date)}</td>
+                <td className={cx('py-3 pr-4 whitespace-nowrap text-zinc-600', issuedCol)}>{formatDate(inv.issue_date)}</td>
                 <td className="py-3 pr-4">
                   <div className="flex flex-col items-start gap-0.5">
                     <StatusBadge status={displayStatus(inv)} />
@@ -169,7 +175,7 @@ export function InvoiceRows({ invoices, compact, sort, onSort, selected, onSelec
         </tbody>
       </table>
 
-      <ul className={cx('divide-y divide-zinc-100', compact ? 'xl:hidden' : 'md:hidden')}>
+      <ul className={cx('divide-y divide-zinc-100', !listOnly && (compact ? 'xl:hidden' : 'md:hidden'))}>
         {invoices.map((inv) => {
           const on = selectable && selected.has(inv.id)
           return (

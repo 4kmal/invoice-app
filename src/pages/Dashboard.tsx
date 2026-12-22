@@ -136,7 +136,7 @@ export default function Dashboard() {
           {overdue.length === 0 && unpaid.length === 0 ? (
             <p className="px-5 py-10 text-center text-sm text-zinc-500">Nothing outstanding. Nice work! 🎉</p>
           ) : (
-            <InvoiceRows invoices={(overdue.length ? overdue : unpaid).slice(0, 6)} compact />
+            <InvoiceRows invoices={(overdue.length ? overdue : unpaid).slice(0, 6)} listOnly />
           )}
         </Card>
       </div>

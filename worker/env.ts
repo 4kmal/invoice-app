@@ -9,12 +9,15 @@ export interface Env {
   APP_URL: string
   GOOGLE_CLIENT_ID: string
   EMAIL_FROM: string
+  /** Client emails allowed per UTC day, in total and per user (numbers as strings). */
+  EMAIL_DAILY_LIMIT?: string
+  EMAIL_DAILY_PER_USER?: string
 
   // Secrets (`npx wrangler secret put <NAME>`, and .dev.vars locally)
   BETTER_AUTH_SECRET: string
   GOOGLE_CLIENT_SECRET: string
   /** Supabase → Settings → JWT Keys → Legacy JWT Secret. Signs the tokens PostgREST/RLS accept. */
   SUPABASE_JWT_SECRET: string
-  /** Optional: without it, verification and reset emails are logged instead of sent. */
+  /** Optional: without it, account emails are logged instead of sent, and client emails are off. */
   RESEND_API_KEY?: string
 }

@@ -266,8 +266,7 @@ create table if not exists public.notification_outbox (
   id          bigint generated always as identity primary key,
   user_id     uuid not null references public.ba_user (id) on delete cascade,
   invoice_id  uuid references public.invoices (id) on delete cascade,
-  kind        text not null check (kind in ('invoice_created', 'invoice_overdue', 'invoice_paid',
-                                            'client_reminder_before', 'client_reminder_after', 'test')),
+  kind        text not null, -- allowed values: notification_outbox_kind_check below
   channel     text not null check (channel in ('telegram', 'email')),
   dedupe_key  text not null unique,
   status      text not null default 'pending' check (status in ('pending', 'sending', 'sent', 'failed', 'skipped')),
@@ -279,6 +278,21 @@ create table if not exists public.notification_outbox (
 );
 create index if not exists notification_outbox_pending_idx on public.notification_outbox (status, id)
   where status in ('pending', 'sending');
+create index if not exists notification_outbox_invoice_idx on public.notification_outbox (invoice_id);
+
+-- Who does what: rows with channel 'telegram' are sent by the notify-dispatch Edge Function, rows with
+-- channel 'email' by the Worker (worker/clientEmail.ts). Emails sent by hand are recorded here too, so
+-- this table is also the "Emailed to … on …" log (invoice_emails below).
+alter table public.notification_outbox add column if not exists recipient text check (char_length(recipient) <= 200);
+alter table public.notification_outbox drop constraint if exists notification_outbox_kind_check;
+alter table public.notification_outbox add constraint notification_outbox_kind_check check (kind in (
+  'test', 'invoice_created', 'invoice_overdue', 'invoice_paid',
+  'client_reminder_before', 'client_reminder_after',
+  'invoice_email', 'receipt_email', 'reminder_email'
+));
+
+-- true (with auto_send): the client is emailed each invoice the schedule creates.
+alter table public.recurring_invoices add column if not exists email_client boolean not null default false;
 
 -- ---------------------------------------------------------------------------
 -- updated_at trigger
@@ -592,6 +606,13 @@ begin
      set recurring_id = t.id, recurring_period = date_trunc('month', v_issue::timestamp)::date
    where id = v_id;
 
+  -- Emailed by the Worker within a few minutes.
+  if t.auto_send and t.email_client and coalesce(btrim(t.client_email), '') <> '' then
+    insert into public.notification_outbox (user_id, invoice_id, kind, channel, recipient, dedupe_key)
+    values (t.user_id, v_id, 'invoice_email', 'email', btrim(t.client_email), 'invoice_email:' || v_id)
+    on conflict (dedupe_key) do nothing;
+  end if;
+
   update public.recurring_invoices
      set next_run_date = public.recurring_next_date(v_issue, t.day_of_month), last_run_at = now(), last_error = null
    where id = t.id;
@@ -801,6 +822,7 @@ begin
    where i.status = 'unpaid' and i.due_date is not null and coalesce(i.client_email, '') <> ''
      and s.client_reminders
      and i.due_date - s.remind_days_before = public.local_today(p.timezone)
+     and i.issue_date < public.local_today(p.timezone) -- not on the day the invoice itself goes out
   on conflict (dedupe_key) do nothing;
   get diagnostics v_n = row_count;
   v_total := v_total + v_n;
@@ -817,6 +839,23 @@ begin
   get diagnostics v_n = row_count;
   return v_total + v_n;
 end $$;
+
+-- Emails sent to the client about one of your invoices, newest first.
+create or replace function public.invoice_emails(p_invoice_id uuid)
+returns table (kind text, status text, recipient text, created_at timestamptz, sent_at timestamptz)
+language sql stable security definer set search_path = '' as $$
+  select o.kind, o.status, coalesce(o.recipient, i.client_email), o.created_at, o.sent_at
+    from public.notification_outbox o
+    join public.invoices i on i.id = o.invoice_id
+   where o.invoice_id = p_invoice_id and o.channel = 'email' and i.user_id = auth.uid()
+     and o.kind in ('client_reminder_before', 'client_reminder_after', 'invoice_email', 'receipt_email', 'reminder_email')
+     and o.status <> 'skipped'
+   order by o.id desc
+   limit 20
+$$;
+
+revoke all on function public.invoice_emails(uuid) from public, anon;
+grant execute on function public.invoice_emails(uuid) to authenticated;
 
 revoke all on function public.create_telegram_link() from public, anon;
 revoke all on function public.disconnect_telegram() from public, anon;
@@ -942,7 +981,8 @@ select cron.schedule('invoice-app-recurring', '5 * * * *', 'select public.run_re
 -- Overdue alerts + client reminders: queued every hour at :10.
 select cron.schedule('invoice-app-due-alerts', '10 * * * *', 'select public.enqueue_due_notifications()');
 
--- Delivery: every 5 minutes, call the notify-dispatch Edge Function — only when something is queued.
+-- Telegram delivery: every 5 minutes, call the notify-dispatch Edge Function — only when something is queued.
+-- (Emails are sent by the Worker's own cron trigger, see wrangler.jsonc.)
 -- Uses the project's public (anon) key; the function is idempotent and only sends queued messages.
 create extension if not exists pg_net with schema extensions;
 select cron.schedule(
@@ -958,6 +998,6 @@ select cron.schedule(
     body := '{}'::jsonb,
     timeout_milliseconds := 20000
   )
-  where exists (select 1 from public.notification_outbox where status in ('pending', 'sending'))
+  where exists (select 1 from public.notification_outbox where channel = 'telegram' and status in ('pending', 'sending'))
   $cron$
 );

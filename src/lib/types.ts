@@ -114,6 +114,15 @@ export interface NotificationSettings {
   remind_days_after: number
 }
 
+/** One email to the client about an invoice (see invoice_emails in schema.sql). */
+export interface InvoiceEmail {
+  kind: 'invoice_email' | 'receipt_email' | 'reminder_email' | 'client_reminder_before' | 'client_reminder_after'
+  status: 'pending' | 'sending' | 'sent' | 'failed'
+  recipient: string | null
+  created_at: string
+  sent_at: string | null
+}
+
 export type NotificationPrefs = Pick<
   NotificationSettings,
   'notify_created' | 'notify_overdue' | 'notify_paid' | 'client_reminders' | 'remind_days_before' | 'remind_days_after'
@@ -209,6 +218,8 @@ export interface RecurringTemplate {
   due_days: number
   /** true: generated invoices are marked as sent; false: saved as drafts. */
   auto_send: boolean
+  /** With auto_send: the client is emailed each invoice as it is created. */
+  email_client: boolean
   next_run_date: string
   active: boolean
   last_run_at: string | null

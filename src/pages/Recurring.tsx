@@ -55,7 +55,7 @@ export default function Recurring() {
     name: '', client_id: null, client_name: '', client_company: null, client_email: null, client_phone: null, client_address: null,
     currency: profile.default_currency, tax_label: profile.default_tax_label, tax_rate: Number(profile.default_tax_rate) || 0,
     discount_type: 'percent', discount_value: 0, notes: profile.default_notes, terms: profile.default_terms,
-    items: [], day_of_month: 1, due_mode: 'end_of_month', due_days: profile.default_due_days, auto_send: true,
+    items: [], day_of_month: 1, due_mode: 'end_of_month', due_days: profile.default_due_days, auto_send: true, email_client: false,
     next_run_date: nextRunOnOrAfter(today, 1), active: true,
   })
 
@@ -117,7 +117,7 @@ export default function Recurring() {
                   {t.active ? (
                     <span>
                       Next: <strong className="text-zinc-900">{formatDate(t.next_run_date)}</strong> ({relativeDays(t.next_run_date, today)})
-                      {due ? `, due ${formatDate(due)}` : ''} · {t.auto_send ? 'marked as sent' : 'saved as draft'}
+                      {due ? `, due ${formatDate(due)}` : ''} · {!t.auto_send ? 'saved as draft' : t.email_client ? 'emailed to the client' : 'marked as sent'}
                     </span>
                   ) : (
                     <span>Paused. Nothing will be created until you resume it.</span>
@@ -190,6 +190,7 @@ export default function Recurring() {
             <>
               This creates the invoice scheduled for <strong>{formatDate(toRun.next_run_date)}</strong> right away (with that date), and the
               schedule moves on to the following month.
+              {toRun.auto_send && toRun.email_client && toRun.client_email && <> It’s emailed to <strong>{toRun.client_email}</strong> within a few minutes.</>}
             </>
           )
         }

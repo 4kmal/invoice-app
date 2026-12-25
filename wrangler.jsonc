@@ -27,7 +27,13 @@
     "APP_URL": "https://invoice-app.iamaleep.workers.dev",
     "GOOGLE_CLIENT_ID": "734002060225-218tsmodbec8d8mkjg3hlenqktbfiuen.apps.googleusercontent.com",
     // Must be on a domain verified in Resend (auth.exepert.com is).
-    "EMAIL_FROM": "Invoice App <invoices@auth.exepert.com>"
+    "EMAIL_FROM": "Invoice App <invoices@auth.exepert.com>",
+    // Client emails (invoices, receipts, reminders) per UTC day, in total and per user. Resend's free plan
+    // allows 100 a day for everything, so this leaves room for sign-up and password emails.
+    "EMAIL_DAILY_LIMIT": "80",
+    "EMAIL_DAILY_PER_USER": "30"
   },
+  // Sends queued client emails (worker/clientEmail.ts).
+  "triggers": { "crons": ["*/5 * * * *"] },
   "observability": { "enabled": true }
 }

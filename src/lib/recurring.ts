@@ -98,6 +98,7 @@ export function templateFromInvoice(inv: InvoiceWithItems, today: string): Recur
     due_mode,
     due_days,
     auto_send: true,
+    email_client: false,
     next_run_date: next,
     active: true,
   }

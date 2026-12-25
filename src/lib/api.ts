@@ -1,6 +1,7 @@
 import { supabase } from './supabase'
 import { guessCurrency, todayISO, addDaysISO, daysBetween } from './format'
 import { round2, splitDescription } from './totals'
+import type { ClientMessageKind } from './clientMessages'
 import type {
   BusinessProfile,
   Client,
@@ -8,6 +9,7 @@ import type {
   DocData,
   Invoice,
   InvoiceDraft,
+  InvoiceEmail,
   InvoiceSummary,
   InvoiceWithItems,
   LineItem,
@@ -386,6 +388,46 @@ export async function resetShareLink(invoiceId: string): Promise<string> {
 }
 
 // ---------------------------------------------------------------------------
+// Emails to clients (sent by the Worker, see worker/clientEmail.ts)
+// ---------------------------------------------------------------------------
+
+export async function sendClientEmail(input: { kind: ClientMessageKind; id: string; to: string; message: string }): Promise<void> {
+  const res = await fetch('/api/email', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+  if (res.ok) return
+  const body = (await res.json().catch(() => null)) as { error?: string } | null
+  throw new Error(body?.error ?? 'The email couldn’t be sent. Please try again.')
+}
+
+let emailStatus: Promise<boolean> | null = null
+
+/** Whether this server can email clients. Asked once per visit. */
+export function emailConfigured(): Promise<boolean> {
+  emailStatus ??= fetch('/api/email/status')
+    .then((r) => {
+      if (!r.ok) throw new Error('Could not check email sending.')
+      return r.json() as Promise<{ configured: boolean }>
+    })
+    .then((b) => b.configured)
+    .catch((err) => {
+      emailStatus = null
+      throw err
+    })
+  return emailStatus
+}
+
+/** Emails sent (or queued) to the client about an invoice, newest first. */
+export async function listInvoiceEmails(invoiceId: string): Promise<InvoiceEmail[]> {
+  const { data, error } = await supabase.rpc('invoice_emails', { p_invoice_id: invoiceId })
+  check(error)
+  return (data ?? []) as InvoiceEmail[]
+}
+
+// ---------------------------------------------------------------------------
 // Notifications
 // ---------------------------------------------------------------------------
 
@@ -439,15 +481,16 @@ export async function flushNotifications(): Promise<void> {
 
 /** Which delivery channels the server has keys for, and the Telegram bot's username. */
 export async function notificationChannels(): Promise<{ telegram: boolean; email: boolean; botUsername: string | null }> {
-  const [dispatch, bot] = await Promise.all([
+  const [dispatch, email, bot] = await Promise.all([
     fetch(`${FUNCTIONS_URL}/notify-dispatch`, { headers: { Authorization: `Bearer ${PUBLIC_KEY}`, apikey: PUBLIC_KEY } })
-      .then((r) => (r.ok ? r.json() : { telegram: false, email: false }))
-      .catch(() => ({ telegram: false, email: false })),
+      .then((r) => (r.ok ? r.json() : { telegram: false }))
+      .catch(() => ({ telegram: false })),
+    emailConfigured().catch(() => false),
     fetch(`${FUNCTIONS_URL}/telegram-webhook`)
       .then((r) => (r.ok ? r.json() : { configured: false }))
       .catch(() => ({ configured: false })),
   ])
-  return { telegram: !!dispatch.telegram && !!bot.configured, email: !!dispatch.email, botUsername: bot.username ?? null }
+  return { telegram: !!dispatch.telegram && !!bot.configured, email, botUsername: bot.username ?? null }
 }
 
 /** Copy an invoice as a new draft dated today, keeping the same payment window. */

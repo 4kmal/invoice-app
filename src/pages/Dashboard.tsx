@@ -12,8 +12,8 @@ import { useAsync } from '../lib/useAsync'
 import { useLoadedProfile } from '../context/ProfileProvider'
 import { InvoiceRows } from '../components/InvoiceRows'
 import { useHiddenIds } from '../lib/useUndoableDelete'
-import { reminderEmail } from '../lib/emails'
 import { PaymentModal } from '../components/PaymentModal'
+import { SendEmailModal } from '../components/SendEmailModal'
 import { buttonClass, Card, cx, EmptyState, ErrorBox, PageHeader, StatSkeleton } from '../components/ui'
 
 function greeting(): string {
@@ -26,6 +26,7 @@ export default function Dashboard() {
   const { data: invoices, error, loading, reload } = useAsync(listInvoices, [])
   const hidden = useHiddenIds()
   const [paying, setPaying] = useState<InvoiceSummary | null>(null)
+  const [reminding, setReminding] = useState<InvoiceSummary | null>(null)
 
   if (loading && !invoices) return <StatSkeleton />
   if (error) return <ErrorBox message={error} onRetry={reload} />
@@ -146,15 +147,13 @@ export default function Dashboard() {
               invoices={(overdue.length ? overdue : unpaid).slice(0, 6)}
               listOnly
               rowActions={(inv) => {
-                const remind = reminderEmail(inv, profile)
                 const small = 'h-8 gap-1.5 rounded-lg px-2.5 text-xs'
                 return (
                   <>
-                    {remind && (
-                      <a href={remind} className={buttonClass('secondary', 'sm', small)} title={`Email ${inv.client_name ?? 'the client'} a reminder`}>
-                        <BellRing className="size-3.5" /> Remind
-                      </a>
-                    )}
+                    <button type="button" onClick={() => setReminding(inv)} className={buttonClass('secondary', 'sm', small)}
+                      title={`Email ${inv.client_name ?? 'the client'} a reminder`}>
+                      <BellRing className="size-3.5" /> Remind
+                    </button>
                     <button type="button" onClick={() => setPaying(inv)} className={buttonClass('secondary', 'sm', cx(small, 'text-emerald-700'))}>
                       <CheckCircle2 className="size-3.5" /> Mark paid
                     </button>
@@ -171,6 +170,14 @@ export default function Dashboard() {
         onClose={() => setPaying(null)}
         onSaved={() => {
           setPaying(null)
+          reload()
+        }}
+      />
+      <SendEmailModal
+        target={reminding && { kind: 'reminder', doc: reminding }}
+        onClose={() => setReminding(null)}
+        onSent={() => {
+          setReminding(null)
           reload()
         }}
       />

@@ -183,9 +183,8 @@ export function NotificationsSection({ userId }: { userId: string }) {
         </p>
         {!channels?.email && (
           <Notice>
-            Email sending isn’t set up on this server yet. The app owner needs to add a Resend API key in Supabase (Edge Functions →
-            Secrets → <code className="rounded bg-amber-100 px-1">RESEND_API_KEY</code>). Reminders switched on now will be skipped
-            until then.
+            Email sending isn’t set up on this server yet. The app owner needs to add a Resend API key to the Cloudflare Worker (
+            <code className="rounded bg-amber-100 px-1">npx wrangler secret put RESEND_API_KEY</code>). Reminders wait until then.
           </Notice>
         )}
         <div className="mt-3">

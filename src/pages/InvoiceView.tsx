@@ -1,21 +1,22 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import {
-  AlertTriangle, ArrowLeft, BellRing, CheckCircle2, Copy, Download, Link2, Mail, Pencil, Printer, Repeat, RotateCcw, Send, Trash2,
+  AlertTriangle, ArrowLeft, BellRing, CheckCheck, CheckCircle2, Copy, Download, Link2, Mail, Pencil, Printer, Repeat, RotateCcw, Send, Trash2,
 } from 'lucide-react'
 import {
-  clearPayments, deleteInvoice, deletePayment, docDataFromInvoice, duplicateInvoice, getInvoice, listPayments, resetShareLink,
-  shareUrl, updateInvoice,
+  clearPayments, deleteInvoice, deletePayment, docDataFromInvoice, duplicateInvoice, getInvoice, listInvoiceEmails, listPayments,
+  resetShareLink, shareUrl, updateInvoice,
 } from '../lib/api'
-import { balanceDue, displayStatus, dueLabel, formatDate, formatMoney, todayISO } from '../lib/format'
+import { balanceDue, displayStatus, dueLabel, formatDate, formatMoney, todayISO, toISODate } from '../lib/format'
 import { useUndoableDelete } from '../lib/useUndoableDelete'
 import { useMediaQuery } from '../lib/useMediaQuery'
-import { invoiceEmail, receiptEmail, reminderEmail } from '../lib/emails'
+import type { ClientMessageKind } from '../lib/clientMessages'
 import { PaymentModal } from '../components/PaymentModal'
+import { SendEmailModal } from '../components/SendEmailModal'
 import { downloadPdf, docFileName } from '../lib/pdf'
 import { errorMessage } from '../lib/supabase'
 import { useAsync } from '../lib/useAsync'
-import type { DocMode, InvoiceWithItems } from '../lib/types'
+import type { DocMode, InvoiceEmail, InvoiceWithItems } from '../lib/types'
 import { useLoadedProfile } from '../context/ProfileProvider'
 import { useToast } from '../context/ToastProvider'
 import { InvoiceDocument, PaperPreview } from '../components/InvoiceDocument'
@@ -40,6 +41,14 @@ export default function InvoiceView({ id }: { id: string }) {
   const [recurringDraft, setRecurringDraft] = useState<RecurringInput | null>(null)
   const [shareOpen, setShareOpen] = useState(false)
   const wide = useMediaQuery('(min-width: 640px)')
+  const emailsQ = useAsync(() => listInvoiceEmails(id), [id])
+  // "Save & send…" in the editor lands here with ?send=1.
+  const [params, setParams] = useSearchParams()
+  const [sending, setSending] = useState<ClientMessageKind | null>(params.has('send') ? 'invoice' : null)
+  const closeSend = () => {
+    setSending(null)
+    if (params.has('send')) setParams({}, { replace: true })
+  }
 
   // Paid invoices open as receipts.
   useEffect(() => {
@@ -93,10 +102,7 @@ export default function InvoiceView({ id }: { id: string }) {
 
   const link = shareUrl(inv.share_token)
   const overdue = status === 'overdue'
-  // Emails to the client open in the user's mail app, ready to send (src/lib/emails.ts).
-  const invoiceMail = inv.status === 'unpaid' ? invoiceEmail(inv, profile) : null
-  const reminderMail = inv.status === 'unpaid' ? reminderEmail(inv, profile) : null
-  const receiptMail = paid ? receiptEmail(inv, profile) : null
+
   const downloadThisPdf = () => run('pdf', () => downloadPdf(data, profile, effectiveMode))
   const duplicate = () =>
     run('dup', async () => {
@@ -131,14 +137,14 @@ export default function InvoiceView({ id }: { id: string }) {
               {inv.client_name || 'No client'} · {money(inv.total)}
               {partial && <> · <span className="font-medium text-zinc-700">{money(owed)} owed</span></>} · {dueLabel(inv)}
             </p>
+            <LastEmail emails={emailsQ.data ?? []} />
           </div>
 
           <div className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:flex-nowrap">
             {/* One main action, for where this invoice is in its life. */}
             {inv.status === 'draft' && (
-              <Button variant="primary" loading={busy === 'status'}
-                onClick={() => patchStatus({ status: 'unpaid' }, 'Marked as sent. Now awaiting payment.')}>
-                <Send className="size-4" /> Mark as sent
+              <Button variant="primary" loading={busy === 'status'} onClick={() => setSending('invoice')}>
+                <Send className="size-4" /> Send invoice
               </Button>
             )}
             {inv.status === 'unpaid' && (
@@ -146,18 +152,18 @@ export default function InvoiceView({ id }: { id: string }) {
                 <CheckCircle2 className="size-4" /> Record payment
               </Button>
             )}
-            {receiptMail && (
-              <a href={receiptMail} className={buttonClass('primary')}>
+            {paid && (
+              <Button variant="primary" onClick={() => setSending('receipt')}>
                 <Send className="size-4" /> Send receipt
-              </a>
+              </Button>
             )}
 
             {/* Then the everyday actions; PDF, Share and Edit move into the menu on phones. */}
             {/* Overdue: the reminder lives in the banner below. */}
-            {!overdue && invoiceMail && (
-              <a href={invoiceMail} className={buttonClass('secondary')}>
+            {inv.status === 'unpaid' && !overdue && (
+              <Button variant="secondary" onClick={() => setSending('invoice')}>
                 <Mail className="size-4" /> Email
-              </a>
+              </Button>
             )}
             <Button variant="secondary" className="max-sm:hidden" loading={busy === 'pdf'} onClick={downloadThisPdf}>
               <Download className="size-4" /> PDF
@@ -175,6 +181,18 @@ export default function InvoiceView({ id }: { id: string }) {
               asButton
               label="More actions"
               items={[
+                {
+                  label: 'Mark as sent',
+                  icon: <CheckCheck className="size-4" />,
+                  onClick: () => void patchStatus({ status: 'unpaid' }, 'Marked as sent. Now awaiting payment.'),
+                  hidden: inv.status !== 'draft',
+                },
+                {
+                  label: 'Email a reminder',
+                  icon: <BellRing className="size-4" />,
+                  onClick: () => setSending('reminder'),
+                  hidden: inv.status !== 'unpaid' || overdue,
+                },
                 { label: 'Download PDF', icon: <Download className="size-4" />, onClick: downloadThisPdf, hidden: wide },
                 {
                   label: 'Share link',
@@ -201,19 +219,12 @@ export default function InvoiceView({ id }: { id: string }) {
           <div role="status" className="mb-5 flex flex-col gap-3 rounded-xl bg-red-50 p-4 ring-1 ring-red-200 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-sm text-red-800">
               <AlertTriangle className="mr-1.5 inline size-4 -translate-y-px" />
-              <strong className="font-semibold">{dueLabel(inv)}</strong> · {money(owed)} owed.
-              {inv.client_email ? ' A friendly reminder usually does it.' : ' Add the client’s email to send a reminder.'}
+              <strong className="font-semibold">{dueLabel(inv)}</strong> · {money(owed)} owed. A friendly reminder usually does it.
             </p>
             <div className="flex shrink-0 items-center gap-2">
-              {reminderMail ? (
-                <a href={reminderMail} className={buttonClass('secondary', 'sm')}>
-                  <BellRing className="size-4" /> Send reminder
-                </a>
-              ) : (
-                <Link to={`/invoices/${inv.id}/edit`} className={buttonClass('secondary', 'sm')}>
-                  <Pencil className="size-4" /> Add email
-                </Link>
-              )}
+              <Button variant="secondary" size="sm" onClick={() => setSending('reminder')}>
+                <BellRing className="size-4" /> Send reminder
+              </Button>
             </div>
           </div>
         )}
@@ -293,9 +304,16 @@ export default function InvoiceView({ id }: { id: string }) {
           reloadAll()
         }}
         // Already on the invoice: offer to email the receipt instead of a link back here.
-        successAction={(paidInFull) => {
-          const mail = paidInFull ? receiptEmail(inv, profile) : null
-          return mail ? { label: 'Send receipt', onClick: () => window.location.assign(mail) } : undefined
+        successAction={(paidInFull) => (paidInFull ? { label: 'Send receipt', onClick: () => setSending('receipt') } : undefined)}
+      />
+
+      <SendEmailModal
+        target={sending && { kind: sending, doc: inv }}
+        onClose={closeSend}
+        onSent={() => {
+          closeSend()
+          reload()
+          emailsQ.reload()
         }}
       />
 
@@ -368,5 +386,35 @@ export default function InvoiceView({ id }: { id: string }) {
       />
 
     </>
+  )
+}
+
+const EMAIL_LABELS: Record<InvoiceEmail['kind'], string> = {
+  invoice_email: 'Emailed',
+  receipt_email: 'Receipt emailed',
+  reminder_email: 'Reminder emailed',
+  client_reminder_before: 'Reminder emailed automatically',
+  client_reminder_after: 'Reminder emailed automatically',
+}
+
+/** "Emailed to daniel@… on 26 Dec 2026", or that the last email is queued or failed. */
+function LastEmail({ emails }: { emails: InvoiceEmail[] }) {
+  const last = emails[0]
+  if (!last) return null
+  const to = last.recipient ?? 'the client'
+  const on = formatDate(toISODate(new Date(last.sent_at ?? last.created_at)))
+  const failed = last.status === 'failed'
+  const sent = emails.filter((e) => e.status === 'sent').length
+  return (
+    <p className={cx('mt-1 flex items-center gap-1.5 text-xs', failed ? 'text-red-600' : 'text-zinc-500')}>
+      <Mail className="size-3.5 shrink-0" />
+      <span className="min-w-0 truncate">
+        {failed
+          ? `The email to ${to} on ${on} couldn’t be sent`
+          : last.status === 'sent'
+            ? `${EMAIL_LABELS[last.kind]} to ${to} on ${on}${sent > 1 ? ` · ${sent} emails in total` : ''}`
+            : `Email to ${to} is on its way`}
+      </span>
+    </p>
   )
 }

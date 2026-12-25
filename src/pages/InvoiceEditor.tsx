@@ -130,7 +130,7 @@ export default function InvoiceEditor({ id }: { id?: string }) {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [saveToBook, setSaveToBook] = useState(true)
-  const [saving, setSaving] = useState<InvoiceStatus | null>(null)
+  const [saving, setSaving] = useState<InvoiceStatus | 'send' | null>(null)
   const [previewOpen, setPreviewOpen] = useState(false)
   // "Using Acme's defaults" note, with what it replaced (for Undo).
   const [defaultsNote, setDefaultsNote] = useState<{ name: string; summary: string; prev: Partial<FormState> } | null>(null)
@@ -255,7 +255,8 @@ export default function InvoiceEditor({ id }: { id?: string }) {
     setForm((f) => (f ? { ...f, issue_date: date, due_date: f.due_date && date ? addDaysISO(date, termDays) : f.due_date } : f))
   }
 
-  async function save(nextStatus: InvoiceStatus) {
+  /** `thenSend`: open the send dialog on the saved invoice. */
+  async function save(nextStatus: InvoiceStatus, thenSend = false) {
     if (!form) return
     setFormError(null)
     const rows = items.filter((r) => r.description.trim() || num(r.unit_price))
@@ -265,7 +266,7 @@ export default function InvoiceEditor({ id }: { id?: string }) {
     if (!form.issue_date) return setFormError('Pick an issue date.')
     if (form.due_date && form.due_date < form.issue_date) return setFormError("The due date can't be before the issue date.")
 
-    setSaving(nextStatus)
+    setSaving(thenSend ? 'send' : nextStatus)
     try {
       let clientId = form.client_id
       if (!clientId && saveToBook) {
@@ -292,7 +293,7 @@ export default function InvoiceEditor({ id }: { id?: string }) {
         isNew ? 'Invoice created.' : 'Invoice saved.',
         isNew ? { action: { label: 'New invoice', onClick: () => navigate('/invoices/new') } } : undefined,
       )
-      navigate(`/invoices/${savedId}`)
+      navigate(`/invoices/${savedId}${thenSend ? '?send=1' : ''}`)
     } catch (err) {
       setFormError(errorMessage(err))
     } finally {
@@ -333,8 +334,8 @@ export default function InvoiceEditor({ id }: { id?: string }) {
           <Button variant="secondary" loading={saving === 'draft'} disabled={!!saving} onClick={() => save('draft')}>
             Save draft
           </Button>
-          <Button loading={saving === 'unpaid'} disabled={!!saving} onClick={() => save('unpaid')}>
-            Save & mark as sent
+          <Button loading={saving === 'send'} disabled={!!saving} onClick={() => save('draft', true)}>
+            Save & send…
           </Button>
         </>
       ) : (

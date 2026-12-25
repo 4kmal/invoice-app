@@ -88,6 +88,7 @@ export function RecurringEditor({
     if (clean.length === 0) return setError('Add at least one line item.')
     if (clean.some((r) => !r.description.trim())) return setError('Every line item needs a description.')
     if (form.active && form.next_run_date < today) return setError('The next invoice date can’t be in the past.')
+    if (form.auto_send && form.email_client && !form.client_email?.trim()) return setError('Add the client’s email address, or choose not to email them.')
     setSaving(true)
     try {
       const saved = await saveRecurring({
@@ -154,19 +155,24 @@ export function RecurringEditor({
             ) : <div className="hidden sm:block" />}
             <fieldset className="sm:col-span-2">
               <legend className="mb-1.5 text-sm font-medium text-zinc-700">When it's created</legend>
-              <div className="grid gap-2 sm:grid-cols-2">
+              <div className="grid gap-2 sm:grid-cols-3">
                 {[
-                  { v: true, title: 'Mark as sent', sub: 'Ready to send straight away (counts as unpaid).' },
-                  { v: false, title: 'Save as draft', sub: 'I’ll review it before sending.' },
-                ].map((o) => (
-                  <label key={String(o.v)} className={cx('flex cursor-pointer gap-2.5 rounded-lg p-3 ring-1', form.auto_send === o.v ? 'bg-indigo-50/50 ring-2 ring-indigo-600' : 'ring-zinc-200')}>
-                    <input type="radio" name="auto_send" checked={form.auto_send === o.v} onChange={() => set('auto_send', o.v)} className="mt-0.5 size-4 text-indigo-600" />
-                    <span className="text-sm">
-                      <span className="font-medium text-zinc-900">{o.title}</span>
-                      <span className="block text-xs text-zinc-500">{o.sub}</span>
-                    </span>
-                  </label>
-                ))}
+                  { send: true, email: true, title: 'Email it to the client', sub: 'Sent for you, with a link to view it.' },
+                  { send: true, email: false, title: 'Mark as sent', sub: 'Counts as unpaid. You send it yourself.' },
+                  { send: false, email: false, title: 'Save as draft', sub: 'You review it before sending.' },
+                ].map((o) => {
+                  const on = form.auto_send === o.send && (form.auto_send && form.email_client) === o.email
+                  return (
+                    <label key={o.title} className={cx('flex cursor-pointer gap-2.5 rounded-lg p-3 ring-1', on ? 'bg-indigo-50/50 ring-2 ring-indigo-600' : 'ring-zinc-200')}>
+                      <input type="radio" name="auto_send" checked={on} className="mt-0.5 size-4 shrink-0 text-indigo-600"
+                        onChange={() => setForm((f) => (f ? { ...f, auto_send: o.send, email_client: o.email } : f))} />
+                      <span className="text-sm">
+                        <span className="font-medium text-zinc-900">{o.title}</span>
+                        <span className="block text-xs text-zinc-500">{o.sub}</span>
+                      </span>
+                    </label>
+                  )
+                })}
               </div>
             </fieldset>
           </div>
@@ -277,7 +283,7 @@ export function RecurringEditor({
           Next invoice: <strong className="text-zinc-900">{formatMoney(totals.total, form.currency)}</strong> on{' '}
           <strong className="text-zinc-900">{formatDate(form.next_run_date)}</strong>
           {due ? <>, due {formatDate(due)}</> : ', due on receipt'}
-          {form.auto_send ? ' · marked as sent' : ' · saved as a draft'}.
+          {!form.auto_send ? ' · saved as a draft' : form.email_client ? ` · emailed to ${form.client_email?.trim() || 'the client'}` : ' · marked as sent'}.
         </div>
 
         {error && <ErrorBox message={error} />}

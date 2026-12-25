@@ -8,12 +8,13 @@ const GROUPS: { title: string; keys: [string[], string][] }[] = [
     title: 'Anywhere',
     keys: [
       [['N'], 'New invoice'],
+      [['Q'], 'New quote'],
       [['/'], 'Search this page'],
       [['?'], 'Show keyboard shortcuts'],
     ],
   },
   {
-    title: 'Invoice editor',
+    title: 'Invoice and quote editor',
     keys: [
       [[MOD_LABEL, 'S'], 'Save (draft, or changes)'],
       [[MOD_LABEL, 'Enter'], 'Add a line item'],
@@ -30,6 +31,7 @@ export function GlobalShortcuts() {
 
   useHotkeys([
     { combo: 'n', handler: () => navigate('/invoices/new') },
+    { combo: 'q', handler: () => navigate('/quotes/new') },
     {
       combo: '/',
       handler: () => {

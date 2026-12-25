@@ -1,10 +1,10 @@
 import { createElement } from 'react'
+import { DOC_TITLES } from './branding'
 import type { BusinessProfile, DocData, DocMode } from './types'
 
 export function docFileName(data: Pick<DocData, 'number' | 'client_name'>, mode: DocMode): string {
-  const kind = mode === 'receipt' ? 'Receipt' : 'Invoice'
   const client = (data.client_name ?? '').replace(/[^\p{L}\p{N} _-]+/gu, '').trim()
-  return [kind, data.number, client].filter(Boolean).join(' - ')
+  return [DOC_TITLES[mode], data.number, client].filter(Boolean).join(' - ')
 }
 
 /** Builds a vector PDF in the browser. The PDF engine is loaded on first use. */

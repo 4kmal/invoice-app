@@ -4,7 +4,10 @@ export type InvoiceStatus = 'draft' | 'unpaid' | 'paid'
 /** 'partial' = sent, part-paid and not yet due ('overdue' wins once it is past due). */
 export type DisplayStatus = InvoiceStatus | 'overdue' | 'partial'
 export type DiscountType = 'percent' | 'amount'
-export type DocMode = 'invoice' | 'receipt'
+export type DocMode = 'invoice' | 'receipt' | 'quote'
+export type QuoteStatus = 'draft' | 'sent' | 'accepted' | 'declined'
+/** 'expired' = sent, but past its last valid day; 'invoiced' = accepted and turned into an invoice. */
+export type QuoteDisplayStatus = QuoteStatus | 'expired' | 'invoiced'
 
 export interface BusinessProfile {
   user_id: string
@@ -28,6 +31,8 @@ export interface BusinessProfile {
   default_terms: string | null
   invoice_prefix: string
   next_invoice_number: number
+  quote_prefix: string
+  next_quote_number: number
   /** Planning: monthly income target in the default currency (null = not set). */
   monthly_goal: number | null
   /** Planning: % of received income to set aside for tax (0 = off). */
@@ -121,9 +126,9 @@ export interface NotificationSettings {
   remind_days_after: number
 }
 
-/** One email to the client about an invoice (see invoice_emails in schema.sql). */
-export interface InvoiceEmail {
-  kind: 'invoice_email' | 'receipt_email' | 'reminder_email' | 'client_reminder_before' | 'client_reminder_after'
+/** One email to the client about an invoice or quote (see invoice_emails and quote_emails in schema.sql). */
+export interface ClientEmail {
+  kind: 'invoice_email' | 'receipt_email' | 'reminder_email' | 'client_reminder_before' | 'client_reminder_after' | 'quote_email'
   status: 'pending' | 'sending' | 'sent' | 'failed'
   recipient: string | null
   created_at: string
@@ -203,6 +208,71 @@ export type InvoiceDraft = Pick<
   | 'payment_method'
   | 'payment_reference'
 > & { id?: string }
+
+/** An offer the client can accept or decline on its share link (see quotes in schema.sql). */
+export interface Quote {
+  id: string
+  user_id: string
+  client_id: string | null
+  client_name: string
+  client_company: string | null
+  client_email: string | null
+  client_phone: string | null
+  client_address: string | null
+  number: string
+  status: QuoteStatus
+  issue_date: string
+  /** Last day it can be accepted; null = no end date. */
+  valid_until: string | null
+  currency: string
+  tax_label: string
+  tax_rate: number
+  discount_type: DiscountType
+  discount_value: number
+  notes: string | null
+  terms: string | null
+  items: LineItem[]
+  subtotal: number
+  total: number
+  /** Public link: /q/<share_token> (never works for drafts). */
+  share_token: string
+  responded_at: string | null
+  /** The name the client typed; null when you marked the quote accepted or declined yourself. */
+  responded_name: string | null
+  response_note: string | null
+  /** The invoice made from it. */
+  invoice_id: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type QuoteSummary = Pick<
+  Quote,
+  | 'id' | 'number' | 'status' | 'issue_date' | 'valid_until' | 'currency' | 'total' | 'client_id' | 'client_name' | 'client_company'
+  | 'client_email' | 'client_phone' | 'share_token' | 'responded_at' | 'invoice_id' | 'created_at'
+>
+
+/** Fields saved from the editor. Blank `number` = auto-assign; the database works out the totals. */
+export type QuoteDraft = Pick<
+  Quote,
+  | 'client_id' | 'client_name' | 'client_company' | 'client_email' | 'client_phone' | 'client_address' | 'number' | 'status'
+  | 'issue_date' | 'valid_until' | 'currency' | 'tax_label' | 'tax_rate' | 'discount_type' | 'discount_value' | 'notes' | 'terms' | 'items'
+> & { id?: string }
+
+/** What get_shared_quote returns for a public quote link. */
+export interface SharedQuote {
+  quote: Omit<QuoteDraft, 'id' | 'client_id'> & Pick<Quote, 'total' | 'responded_at' | 'responded_name'>
+  /** Sent back with the answer, so nobody accepts a quote that changed after they opened it. */
+  version: string
+  expired: boolean
+  profile: Pick<
+    BusinessProfile,
+    'business_name' | 'email' | 'phone' | 'website' | 'address' | 'tax_id' | 'logo_data' | 'invoice_accent' | 'invoice_layout'
+  >
+}
+
+/** respond_to_quote: 'closed' = already answered, 'changed' = edited since the client opened it. */
+export type QuoteAnswer = 'ok' | 'not_found' | 'closed' | 'expired' | 'changed'
 
 export type DueMode = 'end_of_month' | 'days' | 'on_receipt'
 

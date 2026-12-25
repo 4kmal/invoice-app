@@ -174,7 +174,7 @@ export function NotificationsSection({ userId }: { userId: string }) {
         <div className="mt-2">
           <Toggle
             label="Client responses"
-            description={`When a client presses “I’ve paid” on an invoice link. ${connected ? 'Sent to your Telegram.' : 'Emailed to you until you connect Telegram.'}`}
+            description={`When a client says they’ve paid, or accepts or declines a quote. ${connected ? 'Sent to your Telegram.' : 'Emailed to you until you connect Telegram.'}`}
             checked={prefs.notify_client_actions}
             onChange={(v) => update({ notify_client_actions: v })}
           />

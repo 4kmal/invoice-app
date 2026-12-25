@@ -1,20 +1,22 @@
-import { Link } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import {
   AlertTriangle, ArrowRight, BellRing, Building2, CheckCircle2, CircleCheck, CircleDollarSign, Clock, FilePlus2, FileText, PiggyBank, Target, TrendingUp,
 } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
-import { listInvoices } from '../lib/api'
+import { convertQuote, listInvoices, listQuotesToInvoice } from '../lib/api'
 import { goalProgress, receiptsBetween, taxReserve } from '../lib/analytics'
 import { displayStatus, formatMoney, formatMoneyWhole, parseISODate, sumByCurrency, sumOwedByCurrency, todayISO } from '../lib/format'
 import { VIZ } from '../lib/viz'
-import type { BusinessProfile, InvoiceSummary } from '../lib/types'
+import { errorMessage } from '../lib/supabase'
+import type { BusinessProfile, InvoiceSummary, QuoteSummary } from '../lib/types'
 import { useAsync } from '../lib/useAsync'
 import { useLoadedProfile } from '../context/ProfileProvider'
+import { useToast } from '../context/ToastProvider'
 import { InvoiceRows } from '../components/InvoiceRows'
 import { useHiddenIds } from '../lib/useUndoableDelete'
 import { PaymentModal } from '../components/PaymentModal'
 import { SendEmailModal } from '../components/SendEmailModal'
-import { buttonClass, Card, cx, EmptyState, ErrorBox, PageHeader, StatSkeleton } from '../components/ui'
+import { Button, buttonClass, Card, cx, EmptyState, ErrorBox, PageHeader, StatSkeleton, StatusBadge } from '../components/ui'
 
 function greeting(): string {
   const h = new Date().getHours()
@@ -24,6 +26,7 @@ function greeting(): string {
 export default function Dashboard() {
   const profile = useLoadedProfile()
   const { data: invoices, error, loading, reload } = useAsync(listInvoices, [])
+  const quotesQ = useAsync(listQuotesToInvoice, []) // an extra: if it fails, the rest still shows
   const hidden = useHiddenIds()
   const [paying, setPaying] = useState<InvoiceSummary | null>(null)
   const [reminding, setReminding] = useState<InvoiceSummary | null>(null)
@@ -39,6 +42,7 @@ export default function Dashboard() {
   const overdue = unpaid.filter((i) => displayStatus(i) === 'overdue')
   // "Client says paid" first: one look at the bank settles it. Then what's late, or else what's coming up.
   const claimed = unpaid.filter((i) => i.payment_claimed_at)
+  const toInvoice = (quotesQ.data ?? []).filter((q) => !hidden.has(q.id))
   const attention = [...claimed, ...(overdue.length ? overdue : unpaid).filter((i) => !i.payment_claimed_at)]
   // Every payment, deposits included, on the day it arrived.
   const paidMonth = receiptsBetween(all, monthStart, today)
@@ -143,8 +147,9 @@ export default function Dashboard() {
           <div className="border-b border-zinc-100 px-5 py-4">
             <h2 className="font-semibold text-zinc-900">Needs attention</h2>
           </div>
+          <AcceptedQuotes quotes={toInvoice} />
           {attention.length === 0 ? (
-            <p className="px-5 py-10 text-center text-sm text-zinc-500">Nothing outstanding. Nice work! 🎉</p>
+            toInvoice.length === 0 && <p className="px-5 py-10 text-center text-sm text-zinc-500">Nothing outstanding. Nice work! 🎉</p>
           ) : (
             <InvoiceRows
               invoices={attention.slice(0, 6)}
@@ -187,6 +192,48 @@ export default function Dashboard() {
         }}
       />
     </>
+  )
+}
+
+/** Work the client has agreed to that still needs an invoice. */
+function AcceptedQuotes({ quotes }: { quotes: QuoteSummary[] }) {
+  const navigate = useNavigate()
+  const toast = useToast()
+  const [busy, setBusy] = useState<string | null>(null)
+  if (quotes.length === 0) return null
+
+  async function convert(q: QuoteSummary) {
+    setBusy(q.id)
+    try {
+      navigate(`/invoices/${await convertQuote(q.id)}/edit`)
+    } catch (err) {
+      toast.error(errorMessage(err))
+      setBusy(null)
+    }
+  }
+
+  return (
+    <ul className="divide-y divide-zinc-100 border-b border-zinc-100">
+      {quotes.slice(0, 4).map((q) => (
+        <li key={q.id}>
+          <Link to={`/quotes/${q.id}`} className="block px-4 pt-3 pb-2 active:bg-zinc-50">
+            <div className="flex items-baseline gap-3">
+              <p className="min-w-0 flex-1 truncate font-medium text-zinc-900">{q.client_name}</p>
+              <p className="shrink-0 font-medium whitespace-nowrap text-zinc-900 tabular-nums">{formatMoney(q.total, q.currency)}</p>
+            </div>
+            <div className="mt-1 flex min-w-0 items-center gap-2 text-xs text-zinc-500">
+              <StatusBadge status="accepted" />
+              <span className="truncate">{q.number} · not invoiced yet</span>
+            </div>
+          </Link>
+          <div className="px-4 pb-3">
+            <Button variant="secondary" size="sm" className="h-8 gap-1.5 rounded-lg px-2.5 text-xs" loading={busy === q.id} onClick={() => convert(q)}>
+              <FilePlus2 className="size-3.5" /> Create invoice
+            </Button>
+          </div>
+        </li>
+      ))}
+    </ul>
   )
 }
 

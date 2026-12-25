@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Mail, MessageCircle, Send, TriangleAlert } from 'lucide-react'
-import { emailConfigured, markInvoicesSent, sendClientEmail } from '../lib/api'
+import { emailConfigured, markInvoicesSent, markQuoteSent, sendClientEmail } from '../lib/api'
 import type { ClientMessageKind } from '../lib/clientMessages'
-import { mailtoUrl, messageText, type EmailableInvoice } from '../lib/emails'
+import { mailtoUrl, messageText, type EmailableDoc } from '../lib/emails'
 import { errorMessage } from '../lib/supabase'
 import { whatsappUrl } from '../lib/whatsapp'
 import { useAuth } from '../context/AuthProvider'
@@ -12,17 +12,18 @@ import { Button, buttonClass, Field, inputClass, Modal } from './ui'
 
 export interface SendTarget {
   kind: ClientMessageKind
-  doc: EmailableInvoice
+  doc: EmailableDoc
 }
 
 const TITLES: Record<ClientMessageKind, string> = {
   invoice: 'Send invoice',
   receipt: 'Send receipt',
   reminder: 'Send reminder',
+  quote: 'Send quote',
 }
 
 /**
- * Emails the client an invoice, receipt or reminder with a link to view it. Sending a draft marks it as sent.
+ * Emails the client an invoice, receipt, reminder or quote with a link to view it. Sending a draft marks it as sent.
  * `onSent` runs after anything that changed the document (emailed, or marked as sent).
  */
 export function SendEmailModal({ target, onClose, onSent }: { target: SendTarget | null; onClose: () => void; onSent: () => void }) {
@@ -44,6 +45,7 @@ function SendForm({ kind, doc, onClose, onSent }: SendTarget & { onClose: () => 
     emailConfigured().then(setConfigured).catch(() => {}) // the send itself reports real problems
   }, [])
 
+  const quote = kind === 'quote'
   const draft = doc.status === 'draft'
   const message = messageText(kind, doc, profile, note)
   const replyTo = profile.email?.trim() || user?.email
@@ -69,10 +71,10 @@ function SendForm({ kind, doc, onClose, onSent }: SendTarget & { onClose: () => 
     })
   }
 
-  // The link only opens once the invoice is marked as sent, so do that before leaving for another app.
+  // The link only opens once the document is marked as sent, so do that before leaving for another app.
   const markSent = async () => {
     if (!draft) return
-    await markInvoicesSent([doc.id])
+    await (quote ? markQuoteSent(doc.id) : markInvoicesSent([doc.id]))
     onSent()
   }
 
@@ -123,8 +125,8 @@ function SendForm({ kind, doc, onClose, onSent }: SendTarget & { onClose: () => 
           </div>
           <p className="mt-1.5 text-xs text-zinc-500">
             {replyTo && <>Replies go to {replyTo}. </>}
-            {kind !== 'receipt' && profile.payment_details && 'Your payment details are included. '}
-            {draft && 'Sending also marks the invoice as sent.'}
+            {kind !== 'receipt' && !quote && profile.payment_details && 'Your payment details are included. '}
+            {draft && `Sending also marks the ${quote ? 'quote' : 'invoice'} as sent.`}
           </p>
         </div>
         {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
@@ -153,7 +155,7 @@ function SendForm({ kind, doc, onClose, onSent }: SendTarget & { onClose: () => 
             <Button variant="ghost" size="sm" loading={busy === 'mark'} disabled={!!busy}
               onClick={() => act('mark', async () => {
                 await markSent()
-                toast.success('Marked as sent. Now awaiting payment.')
+                toast.success(quote ? 'Marked as sent.' : 'Marked as sent. Now awaiting payment.')
               })}>
               Just mark as sent
             </Button>

@@ -272,9 +272,12 @@ export default function Clients() {
                       </span>
                     ) : null}
                   </Link>
-                  <Link to={`/invoices/new?client=${c.id}`} className={buttonClass('secondary', 'sm')}>
-                    <FilePlus2 className="size-3.5" /> Invoice
-                  </Link>
+                  <span className="flex gap-1">
+                    <Link to={`/quotes/new?client=${c.id}`} className={buttonClass('ghost', 'sm')}>Quote</Link>
+                    <Link to={`/invoices/new?client=${c.id}`} className={buttonClass('secondary', 'sm')}>
+                      <FilePlus2 className="size-3.5" /> Invoice
+                    </Link>
+                  </span>
                 </div>
               </Card>
             )

@@ -1,0 +1,36 @@
+import { Link } from 'react-router'
+import { ChevronRight, Repeat, ScrollText, Settings } from 'lucide-react'
+import { Card, PageHeader } from '../components/ui'
+
+const PAGES = [
+  { to: '/quotes', label: 'Quotes', hint: 'Prices your clients can accept online', icon: ScrollText },
+  { to: '/recurring', label: 'Recurring invoices', hint: 'Invoices that create themselves every month', icon: Repeat },
+  { to: '/settings', label: 'Settings', hint: 'Business details, design, notifications, backup', icon: Settings },
+]
+
+/** The fifth tab on phones: the pages that don't fit in the bottom bar. */
+export default function More() {
+  return (
+    <>
+      <PageHeader title="More" />
+      <Card>
+        <ul className="divide-y divide-zinc-100">
+          {PAGES.map(({ to, label, hint, icon: Icon }) => (
+            <li key={to}>
+              <Link to={to} className="flex items-center gap-3 px-4 py-3.5 active:bg-zinc-50">
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+                  <Icon className="size-4.5" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium text-zinc-900">{label}</span>
+                  <span className="block truncate text-sm text-zinc-500">{hint}</span>
+                </span>
+                <ChevronRight className="size-4 shrink-0 text-zinc-300" />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </Card>
+    </>
+  )
+}

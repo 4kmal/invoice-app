@@ -1,10 +1,10 @@
 // Full-account backup (JSON) and restore, plus client CSV export/import.
 // Import only ever adds: nothing that exists is changed or removed.
-import { addPayments, listClients, listInvoices, listRecurring, saveClient, saveInvoice, saveRecurring, updateProfile } from './api'
+import { addPayments, listClients, listInvoices, listQuotes, listRecurring, saveClient, saveInvoice, saveRecurring, updateProfile } from './api'
 import { downloadCsv, parseCsv } from './csv'
 import { supabase } from './supabase'
 import { todayISO } from './format'
-import type { BusinessProfile, Client, ClientInput, Invoice, LineItem, Payment, RecurringTemplate } from './types'
+import type { BusinessProfile, Client, ClientInput, Invoice, LineItem, Payment, Quote, RecurringTemplate } from './types'
 
 export interface BackupInvoice extends Invoice {
   items: LineItem[]
@@ -19,6 +19,8 @@ export interface BackupFile {
   clients: Client[]
   invoices: BackupInvoice[]
   recurring: RecurringTemplate[]
+  /** Missing in backups made before quotes existed. */
+  quotes?: Quote[]
 }
 
 function download(filename: string, content: string, type: string) {
@@ -35,15 +37,17 @@ function download(filename: string, content: string, type: string) {
 // ---------------------------------------------------------------------------
 
 export async function buildBackup(profile: BusinessProfile, includeLogo: boolean): Promise<BackupFile> {
-  const [clients, recurring, invRes] = await Promise.all([
+  const [clients, recurring, invRes, quoteRes] = await Promise.all([
     listClients(),
     listRecurring(),
     supabase
       .from('invoices')
       .select('*, invoice_items(description, quantity, unit_price, position), payments(amount, paid_on, method, reference)')
       .order('issue_date'),
+    supabase.from('quotes').select('*').order('issue_date'),
   ])
   if (invRes.error) throw new Error(invRes.error.message)
+  if (quoteRes.error) throw new Error(quoteRes.error.message)
   type Row = Invoice & {
     invoice_items: (LineItem & { position: number })[]
     payments: BackupInvoice['payments'] | null
@@ -64,6 +68,7 @@ export async function buildBackup(profile: BusinessProfile, includeLogo: boolean
     clients,
     invoices,
     recurring,
+    quotes: (quoteRes.data ?? []) as Quote[],
   }
 }
 
@@ -99,6 +104,7 @@ export interface ImportResult {
   clientsMatched: number
   invoicesAdded: number
   recurringAdded: number
+  quotesAdded: number
   profileRestored: boolean
   skipped: string[]
 }
@@ -111,7 +117,7 @@ const clientKey = (c: Pick<Client, 'name' | 'email'>) => (c.email ? `e:${norm(c.
 /**
  * Adds what's in the backup to the signed-in account.
  * - Clients that already exist (same email, or same name without email) are reused.
- * - Invoices whose number is already taken are skipped.
+ * - Invoices and quotes whose number is already taken are skipped.
  * - Recurring schedules are added paused, so nothing is created twice by surprise.
  * - Business details are only filled in when yours are still blank.
  */
@@ -120,15 +126,16 @@ export async function importBackup(
   profile: BusinessProfile,
   onProgress?: (done: number, total: number) => void,
 ): Promise<{ result: ImportResult; profile: BusinessProfile | null }> {
-  const result: ImportResult = { clientsAdded: 0, clientsMatched: 0, invoicesAdded: 0, recurringAdded: 0, profileRestored: false, skipped: [] }
-  const total = backup.clients.length + backup.invoices.length + backup.recurring.length
+  const result: ImportResult = { clientsAdded: 0, clientsMatched: 0, invoicesAdded: 0, recurringAdded: 0, quotesAdded: 0, profileRestored: false, skipped: [] }
+  const quotes = backup.quotes ?? []
+  const total = backup.clients.length + backup.invoices.length + backup.recurring.length + quotes.length
   let done = 0
   const tick = () => onProgress?.(++done, total)
 
   // Business details: only into an empty profile.
   let newProfile: BusinessProfile | null = null
   if (!profile.business_name && backup.profile.business_name) {
-    const { next_invoice_number: _n, invoice_prefix: _p, ...details } = backup.profile
+    const { next_invoice_number: _n, invoice_prefix: _p, next_quote_number: _q, quote_prefix: _x, ...details } = backup.profile
     newProfile = await updateProfile(profile.user_id, {
       ...details,
       logo_data: details.logo_data ?? profile.logo_data,
@@ -161,6 +168,7 @@ export async function importBackup(
   }
 
   // Invoices
+  const invoiceMap = new Map<string, string>() // for the quotes they were made from
   const taken = new Set((await listInvoices()).map((i) => i.number.toLowerCase()))
   for (const inv of backup.invoices) {
     tick()
@@ -205,10 +213,33 @@ export async function importBackup(
         await addPayments(payments.map((p) => ({ invoice_id: id, amount: Number(p.amount), paid_on: p.paid_on, method: p.method, reference: p.reference })))
       }
       taken.add(inv.number.toLowerCase())
+      invoiceMap.set(inv.id, id)
       result.invoicesAdded++
     } catch (err) {
       result.skipped.push(`Invoice ${inv.number}: ${(err as Error).message}`)
     }
+  }
+
+  // Quotes, with the client's answer
+  const takenQuotes = new Set(quotes.length ? (await listQuotes()).map((q) => q.number.toLowerCase()) : [])
+  for (const q of quotes) {
+    tick()
+    if (takenQuotes.has(q.number.toLowerCase())) {
+      result.skipped.push(`Quote ${q.number}: that number is already used.`)
+      continue
+    }
+    const { id: _id, user_id: _u, share_token: _s, subtotal: _sub, total: _t, created_at: _c, updated_at: _up, ...fields } = q
+    const { error } = await supabase.from('quotes').insert({
+      ...fields,
+      client_id: q.client_id ? (clientMap.get(q.client_id) ?? null) : null,
+      invoice_id: q.invoice_id ? (invoiceMap.get(q.invoice_id) ?? null) : null,
+    })
+    if (error) {
+      result.skipped.push(`Quote ${q.number}: ${error.message}`)
+      continue
+    }
+    takenQuotes.add(q.number.toLowerCase())
+    result.quotesAdded++
   }
 
   // Recurring schedules (paused)

@@ -1,4 +1,4 @@
-// Emails to clients: invoices, receipts and payment reminders. Also tells owners what a client did.
+// Emails to clients: invoices, receipts, payment reminders and quotes. Also tells owners what a client did.
 //   • POST /api/email       one email, sent now by the signed-in user
 //   • sendQueuedEmails()    the cron trigger: recurring invoices, automatic reminders and owner alerts,
 //                           queued by Postgres
@@ -33,7 +33,17 @@ const json = (body: unknown, status = 200) =>
 // What gets sent
 // ---------------------------------------------------------------------------
 
-interface Business {
+/** What invoices and quotes have in common here. */
+interface Doc {
+  id: string
+  number: string
+  currency: string
+  total: number
+  /** An invoice's due date, or the last day a quote is valid. */
+  due_date: string | null
+  client_name: string | null
+  client_email: string | null
+  share_token: string
   business_name: string | null
   reply_to: string | null
   payment_details: string | null
@@ -43,40 +53,47 @@ interface Business {
   owner_email: string | null
 }
 
-interface InvoiceRow extends Business {
-  id: string
-  user_id: string
-  number: string
+interface InvoiceRow extends Doc {
   status: 'draft' | 'unpaid' | 'paid'
-  due_date: string | null
-  currency: string
-  total: number
   amount_paid: number
-  client_name: string | null
-  client_email: string | null
-  share_token: string
   /** The client said they've paid, and the owner hasn't answered yet. */
   claimed: boolean
   payment_claim_note: string | null
 }
 
+interface QuoteRow extends Doc {
+  status: 'draft' | 'sent' | 'accepted' | 'declined'
+  responded_name: string | null
+  response_note: string | null
+}
+
+const DOC_COLUMNS = `d.id, d.number, d.status, d.currency, d.total::float8 as total, d.client_name, d.client_email, d.share_token,
+  p.business_name, coalesce(nullif(btrim(p.email), ''), u.email) as reply_to, p.payment_details,
+  case when u."emailVerified" then u.email end as owner_email, public.local_today(p.timezone)::text as today`
+const DOC_JOINS = `join public.ba_user u on u.id = d.user_id
+  left join public.business_profiles p on p.user_id = d.user_id
+ where d.id = $1 and d.user_id = $2`
+
 async function loadInvoice(db: Db, id: string, userId: string): Promise<InvoiceRow | null> {
   const { rows } = await db.query<InvoiceRow>(
-    `select i.id, i.user_id, i.number, i.status, i.due_date::text as due_date, i.currency,
-            i.total::float8 as total, i.amount_paid::float8 as amount_paid,
-            i.client_name, i.client_email, i.share_token, i.payment_claim_note,
-            i.payment_claimed_at is not null as claimed,
-            p.business_name, coalesce(nullif(btrim(p.email), ''), u.email) as reply_to, p.payment_details,
-            case when u."emailVerified" then u.email end as owner_email,
-            public.local_today(p.timezone)::text as today
-       from public.invoices i
-       join public.ba_user u on u.id = i.user_id
-       left join public.business_profiles p on p.user_id = i.user_id
-      where i.id = $1 and i.user_id = $2`,
+    `select ${DOC_COLUMNS}, d.due_date::text as due_date, d.amount_paid::float8 as amount_paid,
+            d.payment_claimed_at is not null as claimed, d.payment_claim_note
+       from public.invoices d ${DOC_JOINS}`,
     [id, userId],
   )
   return rows[0] ?? null
 }
+
+async function loadQuote(db: Db, id: string, userId: string): Promise<QuoteRow | null> {
+  const { rows } = await db.query<QuoteRow>(
+    `select ${DOC_COLUMNS}, d.valid_until::text as due_date, d.responded_name, d.response_note
+       from public.quotes d ${DOC_JOINS}`,
+    [id, userId],
+  )
+  return rows[0] ?? null
+}
+
+const appUrl = (env: Env) => env.APP_URL.replace(/\/$/, '')
 
 /** "Aina Studio via Invoice App" <…>: the business is named, but the sender is never disguised as it. */
 function fromHeader(env: Env, business: string | null): string {
@@ -96,12 +113,12 @@ const richHtml = (s: string) =>
     .join('')
     .replace(/\r?\n/g, '<br>')
 
-function render(env: Env, kind: ClientMessageKind, doc: InvoiceRow, note: string) {
+function render(env: Env, kind: ClientMessageKind, doc: Doc, note: string) {
   const m = clientMessage(kind, doc, doc.business_name, doc.today)
-  const url = `${env.APP_URL.replace(/\/$/, '')}/i/${doc.share_token}`
+  const url = `${appUrl(env)}/${kind === 'quote' ? 'q' : 'i'}/${doc.share_token}`
   const hello = doc.client_name?.trim() || 'there'
   const business = doc.business_name ?? ''
-  const pay = kind === 'receipt' ? '' : (doc.payment_details ?? '').trim()
+  const pay = kind === 'receipt' || kind === 'quote' ? '' : (doc.payment_details ?? '').trim()
   const para = (html: string, style = '') => `<p style="margin:0 0 16px;${style}">${html}</p>`
 
   const html = `<!doctype html><html><body style="margin:0;background:#f4f4f5;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
@@ -161,6 +178,22 @@ const LOG_KIND: Record<ClientMessageKind, string> = {
   invoice: 'invoice_email',
   receipt: 'receipt_email',
   reminder: 'reminder_email',
+  quote: 'quote_email',
+}
+
+/** Why this can't be sent as it is now, or null. */
+function refuseInvoice(kind: ClientMessageKind, inv: InvoiceRow): string | null {
+  if (kind === 'receipt') return inv.status === 'paid' ? null : 'This invoice isn’t paid yet, so there’s no receipt to send.'
+  if (inv.status === 'paid') return 'This invoice is already paid. Send the receipt instead.'
+  if (kind === 'reminder' && inv.status === 'draft') return 'Send the invoice before reminding anyone about it.'
+  return null
+}
+
+function refuseQuote(quote: QuoteRow): string | null {
+  if (quote.status === 'accepted') return 'This quote is already accepted.'
+  if (quote.status === 'declined') return 'This quote was declined. Edit it before sending it again.'
+  if (quote.due_date && quote.due_date < quote.today) return 'This quote has expired. Change its “valid until” date first.'
+  return null
 }
 
 /** POST /api/email { kind, id, to, message? } → { to } or { error }. */
@@ -177,11 +210,13 @@ export async function handleSend(request: Request, env: Env, db: Db, user: Sende
   if (!env.RESEND_API_KEY) return json({ error: 'Email sending isn’t set up on this server yet.' }, 503)
   if (!user.emailVerified) return json({ error: 'Confirm your own email address before emailing clients.' }, 403)
 
-  const inv = await loadInvoice(db, id, user.id)
-  if (!inv) return json({ error: 'Invoice not found.' }, 404)
-  if (kind === 'receipt' && inv.status !== 'paid') return json({ error: 'This invoice isn’t paid yet, so there’s no receipt to send.' }, 409)
-  if (kind !== 'receipt' && inv.status === 'paid') return json({ error: 'This invoice is already paid. Send the receipt instead.' }, 409)
-  if (kind === 'reminder' && inv.status === 'draft') return json({ error: 'Send the invoice before reminding anyone about it.' }, 409)
+  const isQuote = kind === 'quote'
+  const quote = isQuote ? await loadQuote(db, id, user.id) : null
+  const inv = isQuote ? null : await loadInvoice(db, id, user.id)
+  const doc = quote ?? inv
+  if (!doc) return json({ error: `${isQuote ? 'Quote' : 'Invoice'} not found.` }, 404)
+  const refusal = quote ? refuseQuote(quote) : refuseInvoice(kind, inv!)
+  if (refusal) return json({ error: refusal }, 409)
 
   const used = await sentToday(db, user.id)
   const max = limits(env)
@@ -190,19 +225,19 @@ export async function handleSend(request: Request, env: Env, db: Db, user: Sende
 
   // Recorded first, so it counts towards the limits; a double click within a minute is refused.
   const { rows } = await db.query<{ id: string }>(
-    `insert into public.notification_outbox (user_id, invoice_id, kind, channel, recipient, dedupe_key, status, attempts, claimed_at)
+    `insert into public.notification_outbox (user_id, ${isQuote ? 'quote_id' : 'invoice_id'}, kind, channel, recipient, dedupe_key, status, attempts, claimed_at)
      select $1, $2, $3, 'email', $4, 'manual:' || gen_random_uuid(), 'sending', 1, now()
       where not exists (select 1 from public.notification_outbox
-                         where invoice_id = $2 and kind = $3 and lower(recipient) = lower($4) and channel = 'email'
+                         where ${isQuote ? 'quote_id' : 'invoice_id'} = $2 and kind = $3 and lower(recipient) = lower($4) and channel = 'email'
                            and status in ('sending', 'sent') and created_at > now() - interval '1 minute')
      returning id`,
-    [user.id, inv.id, LOG_KIND[kind], to],
+    [user.id, doc.id, LOG_KIND[kind], to],
   )
   const logId = rows[0]?.id
   if (!logId) return json({ error: `That was just emailed to ${to}.` }, 409)
 
   try {
-    await sendEmail(env, { from: fromHeader(env, inv.business_name), to, replyTo: inv.reply_to, ...render(env, kind, inv, note), idempotencyKey: `outbox-${logId}` })
+    await sendEmail(env, { from: fromHeader(env, doc.business_name), to, replyTo: doc.reply_to, ...render(env, kind, doc, note), idempotencyKey: `outbox-${logId}` })
   } catch (err) {
     console.error('client email', err)
     await db.query(`update public.notification_outbox set status = 'failed', last_error = $2 where id = $1`, [logId, String(err).slice(0, 500)])
@@ -211,13 +246,13 @@ export async function handleSend(request: Request, env: Env, db: Db, user: Sende
   }
 
   await db.query(`update public.notification_outbox set status = 'sent', sent_at = now() where id = $1`, [logId])
-  // Emailing a draft sends it; the address is kept on an invoice that had none (automatic reminders need it).
+  // Emailing a draft sends it; the address is kept if there was none (automatic reminders need it).
   await db.query(
-    `update public.invoices
-        set status = case when status = 'draft' then 'unpaid' else status end,
+    `update public.${isQuote ? 'quotes' : 'invoices'}
+        set status = case when status = 'draft' then '${isQuote ? 'sent' : 'unpaid'}' else status end,
             client_email = coalesce(nullif(btrim(client_email), ''), $3)
-      where id = $1 and user_id = $2 and (status = 'draft' or coalesce(btrim(client_email), '') = '')`,
-    [inv.id, user.id, to],
+      where id = $1 and user_id = $2 and (status = 'draft' or coalesce(btrim(client_email), '') = '')${isQuote ? ` and status in ('draft', 'sent')` : ''}`,
+    [doc.id, user.id, to],
   )
   return json({ to })
 }
@@ -230,6 +265,7 @@ interface Job {
   id: string
   user_id: string
   invoice_id: string | null
+  quote_id: string | null
   kind: string
   recipient: string | null
   attempts: number
@@ -263,7 +299,7 @@ export async function sendQueuedEmails(env: Env, db: Db): Promise<{ sent: number
      )
      update public.notification_outbox set status = 'sending', claimed_at = now()
       where id in (select id from picked) and status = 'pending'
-     returning id, user_id, invoice_id, kind, recipient, attempts`,
+     returning id, user_id, invoice_id, quote_id, kind, recipient, attempts`,
     [max.perUser, max.total],
   )
 
@@ -293,6 +329,10 @@ export async function sendQueuedEmails(env: Env, db: Db): Promise<{ sent: number
 
 /** Sends one queued email. Returns why it was skipped, or null once sent. */
 async function sendJob(env: Env, db: Db, job: Job): Promise<string | null> {
+  if (job.quote_id) {
+    const quote = await loadQuote(db, job.quote_id, job.user_id)
+    return quote ? sendQuoteAlert(env, job, quote) : 'Quote deleted'
+  }
   const inv = job.invoice_id ? await loadInvoice(db, job.invoice_id, job.user_id) : null
   if (!inv) return 'Invoice deleted'
   if (inv.status !== 'unpaid') return 'No longer unpaid'
@@ -320,25 +360,57 @@ async function sendJob(env: Env, db: Db, job: Job): Promise<string | null> {
 /** To the owner: the client pressed "I've paid" on the share link. */
 async function sendClaimAlert(env: Env, job: Job, inv: InvoiceRow): Promise<string | null> {
   if (!inv.claimed) return 'Already dealt with'
-  if (!inv.owner_email) return 'No confirmed owner email'
   const who = inv.client_name?.trim() || 'Your client'
-  const mail = {
+  return sendOwnerAlert(env, job, inv, {
+    subject: `${who} says invoice ${inv.number} is paid`,
     heading: `${who} says they’ve paid`,
     body: [
       `Invoice ${inv.number}, ${formatMoney(balanceDue(inv), inv.currency)}.`,
       inv.payment_claim_note && `Their reference: ${inv.payment_claim_note}.`,
       'Check that the money has arrived, then record the payment. Automatic reminders are paused until you do.',
-    ]
-      .filter(Boolean)
-      .join(' '),
+    ],
     cta: 'Open the invoice',
-    url: `${env.APP_URL.replace(/\/$/, '')}/invoices/${inv.id}`,
+    path: `/invoices/${inv.id}`,
+  })
+}
+
+/** To the owner: the client accepted or declined on the share link. */
+async function sendQuoteAlert(env: Env, job: Job, quote: QuoteRow): Promise<string | null> {
+  const accepted = job.kind === 'quote_accepted'
+  if (quote.status !== (accepted ? 'accepted' : 'declined')) return 'Changed since'
+  const who = quote.responded_name || quote.client_name?.trim() || 'Your client'
+  const verb = accepted ? 'accepted' : 'declined'
+  return sendOwnerAlert(env, job, quote, {
+    subject: `${who} ${verb} quote ${quote.number}`,
+    heading: `${who} ${verb} your quote`,
+    body: [
+      `Quote ${quote.number}${quote.client_name ? ` for ${quote.client_name}` : ''}, ${formatMoney(quote.total, quote.currency)}.`,
+      quote.response_note && `They wrote: “${quote.response_note}”`,
+      accepted ? 'You can turn it into an invoice with one click.' : 'You can change it and send it again.',
+    ],
+    cta: 'Open the quote',
+    path: `/quotes/${quote.id}`,
+  })
+}
+
+async function sendOwnerAlert(
+  env: Env,
+  job: Job,
+  doc: Doc,
+  alert: { subject: string; heading: string; body: (string | null)[]; cta: string; path: string },
+): Promise<string | null> {
+  if (!doc.owner_email) return 'No confirmed owner email'
+  const mail = {
+    heading: alert.heading,
+    body: alert.body.filter(Boolean).join(' '),
+    cta: alert.cta,
+    url: `${appUrl(env)}${alert.path}`,
     footnote: 'Turn these emails off in Settings → Notifications → Client responses.',
   }
   await sendEmail(env, {
     from: env.EMAIL_FROM,
-    to: inv.owner_email,
-    subject: `${who} says invoice ${inv.number} is paid`,
+    to: doc.owner_email,
+    subject: alert.subject.replace(/\s+/g, ' '),
     html: actionHtml(mail),
     text: `${mail.heading}\n\n${mail.body}\n\n${mail.url}\n\n${mail.footnote}`,
     idempotencyKey: `outbox-${job.id}`,

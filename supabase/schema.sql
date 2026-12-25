@@ -248,6 +248,50 @@ create unique index if not exists invoices_recurring_period_uq
 alter table public.invoices add column if not exists share_token uuid not null default gen_random_uuid();
 create unique index if not exists invoices_share_token_uq on public.invoices (share_token);
 
+-- Quotes: their own numbers (own prefix and counter), never part of any income or overdue figure.
+alter table public.business_profiles
+  add column if not exists quote_prefix text not null default 'QUO-' check (char_length(quote_prefix) <= 20),
+  add column if not exists next_quote_number integer not null default 1 check (next_quote_number >= 1);
+
+create table if not exists public.quotes (
+  id              uuid primary key default gen_random_uuid(),
+  user_id         uuid not null default auth.uid() references public.ba_user (id) on delete cascade,
+  client_id       uuid references public.clients (id) on delete set null,
+  client_name     text not null check (char_length(client_name) between 1 and 200),
+  client_company  text check (char_length(client_company) <= 200),
+  client_email    text check (char_length(client_email) <= 200),
+  client_phone    text check (char_length(client_phone) <= 60),
+  client_address  text check (char_length(client_address) <= 1000),
+  number          text not null default '' check (char_length(number) between 1 and 40), -- blank = next one (prepare_quote)
+  status          text not null default 'draft' check (status in ('draft', 'sent', 'accepted', 'declined')),
+  issue_date      date not null default current_date,
+  valid_until     date, -- null = no end date; "expired" is worked out from this
+  currency        text not null default 'USD' check (char_length(currency) = 3),
+  tax_label       text not null default 'Tax' check (char_length(tax_label) <= 40),
+  tax_rate        numeric(5, 2) not null default 0 check (tax_rate between 0 and 100),
+  discount_type   text not null default 'percent' check (discount_type in ('percent', 'amount')),
+  discount_value  numeric(12, 2) not null default 0 check (discount_value >= 0),
+  notes           text check (char_length(notes) <= 2000),
+  terms           text check (char_length(terms) <= 2000),
+  -- [{ "description": "...", "quantity": 1, "unit_price": 100 }, ...]
+  items           jsonb not null check (jsonb_typeof(items) = 'array' and jsonb_array_length(items) between 1 and 100),
+  subtotal        numeric(12, 2) not null default 0,
+  total           numeric(12, 2) not null default 0,
+  -- Public link: /q/<share_token> (never works for drafts)
+  share_token     uuid not null default gen_random_uuid() unique,
+  -- The answer. A name means the client answered on the link; without one, the owner marked it by hand.
+  responded_at    timestamptz,
+  responded_name  text check (char_length(responded_name) <= 120),
+  response_note   text check (char_length(response_note) <= 500),
+  invoice_id      uuid references public.invoices (id) on delete set null,
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now(),
+  unique (user_id, number)
+);
+create index if not exists quotes_user_issue_idx on public.quotes (user_id, issue_date desc);
+create index if not exists quotes_client_idx on public.quotes (client_id);
+create index if not exists quotes_invoice_idx on public.quotes (invoice_id);
+
 -- ---------------------------------------------------------------------------
 -- Notifications: per-user settings + an outbox the notify-dispatch Edge Function drains
 -- ---------------------------------------------------------------------------
@@ -295,8 +339,11 @@ alter table public.notification_outbox add constraint notification_outbox_kind_c
   'test', 'invoice_created', 'invoice_overdue', 'invoice_paid',
   'client_reminder_before', 'client_reminder_after',
   'invoice_email', 'receipt_email', 'reminder_email',
-  'payment_claimed'
+  'payment_claimed',
+  'quote_email', 'quote_accepted', 'quote_declined'
 ));
+alter table public.notification_outbox add column if not exists quote_id uuid references public.quotes (id) on delete cascade;
+create index if not exists notification_outbox_quote_idx on public.notification_outbox (quote_id);
 
 -- Tell the owner when a client responds through a share link (Telegram if connected, otherwise email).
 alter table public.notification_settings add column if not exists notify_client_actions boolean not null default true;
@@ -491,6 +538,108 @@ end $$;
 
 revoke all on function public.save_invoice(jsonb, jsonb) from public, anon;
 grant execute on function public.save_invoice(jsonb, jsonb) to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- Quotes: number, line items, totals and the answer, on every insert and update. Runs as the caller,
+-- so `current_user` tells the owner's own edits (authenticated) from respond_to_quote.
+-- ---------------------------------------------------------------------------
+
+create or replace function public.prepare_quote()
+returns trigger language plpgsql security invoker set search_path = '' as $$
+declare
+  v_prefix text;
+  v_next   integer;
+  v_disc   numeric(12, 2);
+begin
+  -- What the client agreed to stays as it was.
+  if tg_op = 'UPDATE' and old.status = 'accepted' then
+    if (new.client_name, new.client_company, new.client_email, new.client_phone, new.client_address, new.number,
+        new.issue_date, new.valid_until, new.currency, new.tax_label, new.tax_rate, new.discount_type,
+        new.discount_value, new.notes, new.terms, new.items)
+       is distinct from
+       (old.client_name, old.client_company, old.client_email, old.client_phone, old.client_address, old.number,
+        old.issue_date, old.valid_until, old.currency, old.tax_label, old.tax_rate, old.discount_type,
+        old.discount_value, old.notes, old.terms, old.items)
+    then
+      raise exception 'An accepted quote can''t be changed. Duplicate it to make a new version.';
+    end if;
+    if new.status <> 'accepted' and (old.responded_name is not null or old.invoice_id is not null) then
+      raise exception 'This quote was accepted, so it stays accepted. Duplicate it to make a new version.';
+    end if;
+  end if;
+
+  if new.status in ('draft', 'sent') then
+    new.responded_at := null;
+    new.responded_name := null;
+    new.response_note := null;
+  elsif tg_op = 'INSERT' then
+    new.responded_at := coalesce(new.responded_at, now()); -- restored from a backup
+  elsif current_user = 'authenticated' then
+    if new.status is distinct from old.status then
+      new.responded_at := now(); -- marked by hand
+      new.responded_name := null;
+      new.response_note := null;
+    else
+      new.responded_at := old.responded_at;
+      new.responded_name := old.responded_name;
+      new.response_note := old.response_note;
+    end if;
+  end if;
+
+  if coalesce(btrim(new.number), '') <> '' then
+    new.number := btrim(new.number);
+  elsif tg_op = 'UPDATE' then
+    new.number := old.number;
+  else
+    insert into public.business_profiles (user_id) values (new.user_id) on conflict (user_id) do nothing;
+    loop
+      update public.business_profiles
+         set next_quote_number = next_quote_number + 1
+       where user_id = new.user_id
+      returning quote_prefix, next_quote_number - 1 into v_prefix, v_next;
+      if v_next is null then
+        raise exception 'Business profile not found';
+      end if;
+      new.number := v_prefix || lpad(v_next::text, 4, '0');
+      exit when not exists (select 1 from public.quotes q where q.user_id = new.user_id and q.number = new.number);
+    end loop;
+  end if;
+
+  if jsonb_typeof(new.items) is distinct from 'array' or jsonb_array_length(new.items) = 0 then
+    raise exception 'A quote needs at least one line item';
+  end if;
+  -- Same rounding and formula as save_invoice, so the invoice made from it comes to the same total.
+  select jsonb_agg(jsonb_build_object('description', i.description, 'quantity', i.quantity, 'unit_price', i.unit_price) order by i.ord),
+         coalesce(sum(round(i.quantity * i.unit_price, 2)), 0)
+    into new.items, new.subtotal
+    from (
+      select t.ord, btrim(t.x ->> 'description') as description,
+             coalesce(nullif(t.x ->> 'quantity', '')::numeric, 1)::numeric(12, 2) as quantity,
+             coalesce(nullif(t.x ->> 'unit_price', '')::numeric, 0)::numeric(12, 2) as unit_price
+        from jsonb_array_elements(new.items) with ordinality as t(x, ord)
+    ) i;
+  if exists (select 1 from jsonb_array_elements(new.items) x
+              where char_length(coalesce(x ->> 'description', '')) not between 1 and 1000) then
+    raise exception 'Every line item needs a description';
+  end if;
+
+  if new.discount_type = 'percent' then
+    v_disc := round(new.subtotal * least(new.discount_value, 100) / 100, 2);
+  else
+    v_disc := new.discount_value;
+  end if;
+  v_disc := least(greatest(v_disc, 0), greatest(new.subtotal, 0));
+  new.total := new.subtotal - v_disc + round((new.subtotal - v_disc) * new.tax_rate / 100, 2);
+  return new;
+end $$;
+
+drop trigger if exists quotes_prepare on public.quotes;
+create trigger quotes_prepare before insert or update on public.quotes
+  for each row execute function public.prepare_quote();
+
+drop trigger if exists quotes_touch on public.quotes;
+create trigger quotes_touch before update on public.quotes
+  for each row execute function public.touch_updated_at();
 
 -- ---------------------------------------------------------------------------
 -- Payments: keep invoices.amount_paid, status and paid_at in step.
@@ -746,7 +895,8 @@ revoke all on function public.get_shared_invoice(uuid) from public;
 grant execute on function public.get_shared_invoice(uuid) to anon, authenticated;
 
 -- Queues an alert to the owner about something a client did on a share link. Internal.
-create or replace function public.notify_owner(p_user_id uuid, p_invoice_id uuid, p_kind text, p_key text)
+create or replace function public.notify_owner(
+  p_user_id uuid, p_kind text, p_key text, p_invoice_id uuid default null, p_quote_id uuid default null)
 returns void language plpgsql security definer set search_path = '' as $$
 declare
   s public.notification_settings;
@@ -755,12 +905,12 @@ begin
   if found and not s.notify_client_actions then
     return;
   end if;
-  insert into public.notification_outbox (user_id, invoice_id, kind, channel, dedupe_key)
-  values (p_user_id, p_invoice_id, p_kind, case when s.telegram_chat_id is null then 'email' else 'telegram' end, p_key)
+  insert into public.notification_outbox (user_id, invoice_id, quote_id, kind, channel, dedupe_key)
+  values (p_user_id, p_invoice_id, p_quote_id, p_kind, case when s.telegram_chat_id is null then 'email' else 'telegram' end, p_key)
   on conflict (dedupe_key) do nothing;
 end $$;
 
-revoke all on function public.notify_owner(uuid, uuid, text, text) from public, anon, authenticated;
+revoke all on function public.notify_owner(uuid, text, text, uuid, uuid) from public, anon, authenticated;
 
 -- The client says they've paid. Recorded once until the owner answers it; at most one alert a day per
 -- invoice. True when the claim is on record, false when the link doesn't lead to an unpaid invoice.
@@ -779,8 +929,8 @@ begin
   if v_id is null then
     return exists (select 1 from public.invoices where share_token = p_token and status = 'unpaid');
   end if;
-  perform public.notify_owner(v_user, v_id, 'payment_claimed',
-    'claimed:' || v_id || ':' || to_char(now() at time zone 'UTC', 'YYYY-MM-DD'));
+  perform public.notify_owner(v_user, 'payment_claimed',
+    'claimed:' || v_id || ':' || to_char(now() at time zone 'UTC', 'YYYY-MM-DD'), p_invoice_id => v_id);
   return true;
 end $$;
 
@@ -936,6 +1086,144 @@ grant execute on function public.disconnect_telegram() to authenticated;
 grant execute on function public.send_test_notification() to authenticated;
 revoke all on function public.enqueue_due_notifications() from public, anon, authenticated;
 revoke all on function public.notify_invoice_events() from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- Quotes: share link, the client's answer, and turning one into an invoice
+-- ---------------------------------------------------------------------------
+
+-- One quote (never a draft) by its share token, with just what's printed on it. `version` goes back
+-- with the answer, so nobody accepts a quote that changed after they opened it.
+create or replace function public.get_shared_quote(p_token uuid)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object(
+    'quote', jsonb_build_object(
+      'number', q.number, 'status', q.status, 'issue_date', q.issue_date, 'valid_until', q.valid_until,
+      'currency', q.currency, 'client_name', q.client_name, 'client_company', q.client_company,
+      'client_email', q.client_email, 'client_phone', q.client_phone, 'client_address', q.client_address,
+      'tax_label', q.tax_label, 'tax_rate', q.tax_rate, 'discount_type', q.discount_type,
+      'discount_value', q.discount_value, 'notes', q.notes, 'terms', q.terms, 'items', q.items,
+      'total', q.total, 'responded_at', q.responded_at, 'responded_name', q.responded_name),
+    'version', q.updated_at,
+    'expired', q.status = 'sent' and coalesce(q.valid_until < public.local_today(p.timezone), false),
+    'profile', jsonb_build_object(
+      'business_name', p.business_name, 'email', p.email, 'phone', p.phone, 'website', p.website,
+      'address', p.address, 'tax_id', p.tax_id, 'logo_data', p.logo_data,
+      'invoice_accent', p.invoice_accent, 'invoice_layout', p.invoice_layout))
+  from public.quotes q
+  left join public.business_profiles p on p.user_id = q.user_id
+  where q.share_token = p_token and q.status <> 'draft'
+$$;
+
+revoke all on function public.get_shared_quote(uuid) from public;
+grant execute on function public.get_shared_quote(uuid) to anon, authenticated;
+
+-- The client accepts (with their name) or declines. Returns 'ok', or why not:
+-- 'not_found', 'closed' (already answered), 'expired', or 'changed' (edited since they opened it).
+create or replace function public.respond_to_quote(
+  p_token uuid, p_accept boolean, p_version timestamptz, p_name text default null, p_note text default null)
+returns text language plpgsql security definer set search_path = '' as $$
+declare
+  q      public.quotes;
+  v_name text := nullif(left(btrim(regexp_replace(coalesce(p_name, ''), '\s+', ' ', 'g')), 120), '');
+  v_note text := nullif(left(btrim(coalesce(p_note, '')), 500), '');
+begin
+  select * into q from public.quotes where share_token = p_token and status <> 'draft' for update;
+  if not found or p_accept is null then
+    return 'not_found';
+  elsif q.status <> 'sent' then
+    return 'closed';
+  elsif q.valid_until < public.local_today((select p.timezone from public.business_profiles p where p.user_id = q.user_id)) then
+    return 'expired';
+  elsif q.updated_at is distinct from p_version then
+    return 'changed';
+  elsif p_accept and v_name is null then
+    raise exception 'Type your name to accept the quote.';
+  end if;
+
+  update public.quotes
+     set status = case when p_accept then 'accepted' else 'declined' end,
+         responded_at = now(), responded_name = v_name, response_note = v_note
+   where id = q.id;
+  perform public.notify_owner(q.user_id, case when p_accept then 'quote_accepted' else 'quote_declined' end,
+    'quote:' || q.id || ':' || extract(epoch from now()), p_quote_id => q.id);
+  return 'ok';
+end $$;
+
+revoke all on function public.respond_to_quote(uuid, boolean, timestamptz, text, text) from public;
+grant execute on function public.respond_to_quote(uuid, boolean, timestamptz, text, text) to anon, authenticated;
+
+-- Creates a draft invoice from an accepted quote, dated today with the client's (or your) usual payment
+-- terms. Running it again returns the same invoice. Runs as the caller, so RLS applies.
+create or replace function public.convert_quote(p_quote_id uuid)
+returns uuid language plpgsql security invoker set search_path = '' as $$
+declare
+  q       public.quotes;
+  p       public.business_profiles;
+  v_days  integer;
+  v_today date;
+  v_id    uuid;
+begin
+  select * into q from public.quotes where id = p_quote_id for update;
+  if not found then
+    raise exception 'Quote not found';
+  elsif q.invoice_id is not null then
+    return q.invoice_id;
+  elsif q.status <> 'accepted' then
+    raise exception 'Only an accepted quote can become an invoice';
+  end if;
+
+  select * into p from public.business_profiles where user_id = q.user_id;
+  v_today := public.local_today(p.timezone);
+  select c.default_due_days into v_days from public.clients c where c.id = q.client_id;
+  v_days := coalesce(v_days, p.default_due_days, 14);
+
+  v_id := public.save_invoice(
+    jsonb_build_object(
+      'client_id', q.client_id, 'client_name', q.client_name, 'client_company', q.client_company,
+      'client_email', q.client_email, 'client_phone', q.client_phone, 'client_address', q.client_address,
+      'number', '', 'status', 'draft', 'issue_date', v_today,
+      'due_date', case when v_days > 0 then v_today + v_days end,
+      'currency', q.currency, 'tax_label', q.tax_label, 'tax_rate', q.tax_rate,
+      'discount_type', q.discount_type, 'discount_value', q.discount_value,
+      'notes', coalesce(q.notes, p.default_notes), 'terms', q.terms),
+    q.items);
+  update public.quotes set invoice_id = v_id where id = q.id;
+  return v_id;
+end $$;
+
+revoke all on function public.convert_quote(uuid) from public, anon;
+grant execute on function public.convert_quote(uuid) to authenticated;
+
+-- Emails sent to the client about one of your quotes, newest first.
+create or replace function public.quote_emails(p_quote_id uuid)
+returns table (kind text, status text, recipient text, created_at timestamptz, sent_at timestamptz)
+language sql stable security definer set search_path = '' as $$
+  select o.kind, o.status, coalesce(o.recipient, q.client_email), o.created_at, o.sent_at
+    from public.notification_outbox o
+    join public.quotes q on q.id = o.quote_id
+   where o.quote_id = p_quote_id and o.kind = 'quote_email' and q.user_id = auth.uid()
+   order by o.id desc
+   limit 20
+$$;
+
+revoke all on function public.quote_emails(uuid) from public, anon;
+grant execute on function public.quote_emails(uuid) to authenticated;
+
+alter table public.quotes enable row level security;
+revoke all on public.quotes from anon;
+grant select, insert, update, delete on public.quotes to authenticated;
+
+drop policy if exists "own quotes" on public.quotes;
+create policy "own quotes" on public.quotes
+  for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (
+    user_id = (select auth.uid())
+    and (client_id is null or exists (select 1 from public.clients c
+                                       where c.id = client_id and c.user_id = (select auth.uid())))
+    and (invoice_id is null or exists (select 1 from public.invoices i
+                                        where i.id = invoice_id and i.user_id = (select auth.uid())))
+  );
 
 -- ---------------------------------------------------------------------------
 -- Row Level Security

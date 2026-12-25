@@ -28,6 +28,7 @@ type Job = {
   id: number
   user_id: string
   invoice_id: string | null
+  quote_id: string | null
   kind: string
   attempts: number
 }
@@ -51,7 +52,7 @@ Deno.serve(async (req) => {
 
   const { data: jobs, error } = await db
     .from('notification_outbox')
-    .select('id, user_id, invoice_id, kind, attempts')
+    .select('id, user_id, invoice_id, quote_id, kind, attempts')
     .eq('channel', 'telegram')
     .eq('status', 'pending')
     .order('id')
@@ -102,6 +103,13 @@ async function handle(db: SupabaseClient, job: Job): Promise<Outcome> {
     await telegram(s.telegram_chat_id, '👋 <b>Invoice App</b>: Telegram alerts are working. You’ll get a message here when invoices are created, overdue or paid.')
     return { status: 'sent' }
   }
+  if (job.quote_id) {
+    const quote = await loadQuote(db, job.quote_id)
+    if (!quote) return { status: 'skipped', note: 'Quote deleted' }
+    if (job.kind !== `quote_${quote.status}`) return { status: 'skipped', note: 'Changed since' }
+    await telegram(s.telegram_chat_id, quoteText(quote))
+    return { status: 'sent' }
+  }
   const inv = await loadInvoice(db, job.invoice_id)
   if (!inv) return { status: 'skipped', note: 'Invoice deleted' }
   if (job.kind === 'invoice_overdue' && inv.status !== 'unpaid') return { status: 'skipped', note: 'No longer unpaid' }
@@ -135,6 +143,26 @@ async function loadInvoice(db: SupabaseClient, id: string | null): Promise<Inv |
   return (data as Inv) ?? null
 }
 
+type Quote = {
+  id: string
+  number: string
+  status: string
+  currency: string
+  total: number
+  client_name: string | null
+  responded_name: string | null
+  response_note: string | null
+}
+
+async function loadQuote(db: SupabaseClient, id: string): Promise<Quote | null> {
+  const { data } = await db
+    .from('quotes')
+    .select('id, number, status, currency, total, client_name, responded_name, response_note')
+    .eq('id', id)
+    .maybeSingle()
+  return (data as Quote) ?? null
+}
+
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const money = (n: number, currency: string) => {
   try {
@@ -151,6 +179,17 @@ const balanceText = (inv: Inv) => {
 }
 const date = (iso: string | null) =>
   iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : 'on receipt'
+
+function quoteText(q: Quote): string {
+  const accepted = q.status === 'accepted'
+  return [
+    `${accepted ? '🎉' : '👎'} ${esc(q.responded_name || q.client_name || 'Your client')} ${accepted ? 'accepted' : 'declined'} quote <b>${esc(q.number)}</b>: <b>${money(q.total, q.currency)}</b>.`,
+    q.response_note && `“${esc(q.response_note)}”`,
+    `<a href="${APP_URL}/quotes/${q.id}">Open in Invoice App</a>`,
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
 
 function telegramText(kind: string, inv: Inv): string {
   const who = esc(inv.client_name || 'your client')

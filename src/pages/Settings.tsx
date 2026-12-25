@@ -60,6 +60,7 @@ export default function Settings() {
         default_tax_rate: Math.min(Math.max(Number(form.default_tax_rate) || 0, 0), 100),
         default_due_days: Math.min(Math.max(Math.round(Number(form.default_due_days) || 0), 0), 365),
         next_invoice_number: Math.max(Math.round(Number(form.next_invoice_number) || 1), 1),
+        next_quote_number: Math.max(Math.round(Number(form.next_quote_number) || 1), 1),
         monthly_goal: optionalNumber(form.monthly_goal),
         tax_reserve_pct: Math.min(Math.max(Number(form.tax_reserve_pct) || 0, 0), 100),
         billable_hours: optionalNumber(form.billable_hours, 744),
@@ -76,7 +77,7 @@ export default function Settings() {
 
 
   const currencies = allCurrencies().filter((c) => !COMMON_CURRENCIES.includes(c))
-  const preview = `${form.invoice_prefix}${String(Number(form.next_invoice_number) || 1).padStart(4, '0')}`
+  const preview = (prefix: string, next: number) => `${prefix}${String(Number(next) || 1).padStart(4, '0')}`
 
   return (
     <>
@@ -146,7 +147,7 @@ export default function Settings() {
           />
         </Section>
 
-        <Section title="Invoice defaults" description="Pre-filled on every new invoice. You can still change them per invoice.">
+        <Section title="Invoice defaults" description="Pre-filled on every new invoice and quote. You can still change them each time.">
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <Field label="Currency" className="sm:col-span-2">
               {(id) => (
@@ -176,15 +177,25 @@ export default function Settings() {
                   onChange={(e) => set('default_tax_rate', e.target.value as unknown as number)} className={inputClass} />
               )}
             </Field>
-            <Field label="Number prefix">
+            <Field label="Invoice prefix">
               {(id) => <input id={id} {...text('invoice_prefix')} className={inputClass} />}
             </Field>
-            <Field label="Next number" hint={`Next invoice: ${preview}`}>
+            <Field label="Next invoice number" hint={`Next invoice: ${preview(form.invoice_prefix, form.next_invoice_number)}`}>
               {(id) => (
                 <input id={id} type="number" min={1} value={form.next_invoice_number}
                   onChange={(e) => set('next_invoice_number', e.target.value as unknown as number)} className={inputClass} />
               )}
             </Field>
+            <Field label="Quote prefix">
+              {(id) => <input id={id} {...text('quote_prefix')} className={inputClass} />}
+            </Field>
+            <Field label="Next quote number" hint={`Next quote: ${preview(form.quote_prefix, form.next_quote_number)}`}>
+              {(id) => (
+                <input id={id} type="number" min={1} value={form.next_quote_number}
+                  onChange={(e) => set('next_quote_number', e.target.value as unknown as number)} className={inputClass} />
+              )}
+            </Field>
+            <div className="hidden lg:col-span-2 lg:block" />
             <Field label="Default notes" className="sm:col-span-2">
               {(id) => <RichTextarea id={id} rows={3} {...rich('default_notes')} className={inputClass} placeholder="Thank you for your business!" />}
             </Field>

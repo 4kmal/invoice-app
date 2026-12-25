@@ -5,7 +5,10 @@
 // To add a logo: put a PNG in src/assets/payments/<key>.png, add an entry below, and add the
 // import to both src/lib/paymentLogoUrls.ts and src/components/InvoicePdf.tsx.
 
-import type { BusinessProfile, InvoiceStatus } from './types'
+import type { BusinessProfile, DocMode, InvoiceStatus } from './types'
+
+/** What each document is called: on the page, in the PDF and in file names. */
+export const DOC_TITLES: Record<DocMode, string> = { invoice: 'Invoice', receipt: 'Receipt', quote: 'Quote' }
 
 /** Shown subtly in every invoice/receipt footer. */
 export const POWERED_BY = {

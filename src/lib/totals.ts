@@ -6,7 +6,11 @@ export function splitDescription(description: string): [string, string] {
   return [title.trim(), rest.join('\n').trim()]
 }
 
-export const round2 =(n: number) => Math.round((n + Number.EPSILON) * 100) / 100
+/**
+ * To 2 decimals, halves away from zero, exactly like Postgres round(n, 2). The toPrecision step removes the
+ * float error that would otherwise round 3.3 × 1242.05 = 4098.765 down to 4098.76.
+ */
+export const round2 = (n: number) => (Math.sign(n) * Math.round(Number((Math.abs(n) * 100).toPrecision(15)))) / 100 || 0
 
 export function lineAmount(item: Pick<LineItem, 'quantity' | 'unit_price'>): number {
   return round2((Number(item.quantity) || 0) * (Number(item.unit_price) || 0))

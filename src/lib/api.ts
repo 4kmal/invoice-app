@@ -5,11 +5,11 @@ import type { ClientMessageKind } from './clientMessages'
 import type {
   BusinessProfile,
   Client,
+  ClientEmail,
   ClientInput,
   DocData,
   Invoice,
   InvoiceDraft,
-  InvoiceEmail,
   InvoiceSummary,
   InvoiceWithItems,
   LineItem,
@@ -17,9 +17,14 @@ import type {
   Payment,
   PaymentInput,
   NotificationSettings,
+  Quote,
+  QuoteAnswer,
+  QuoteDraft,
+  QuoteSummary,
   RecurringInput,
   RecurringTemplate,
   SharedInvoice,
+  SharedQuote,
 } from './types'
 
 type DbError = { message: string; code?: string; details?: string | null } | null
@@ -30,7 +35,7 @@ function check(error: DbError): void {
     throw new Error("That month's invoice already exists for this recurring schedule.")
   }
   if (error.code === '23505' && /number/.test(`${error.message} ${error.details ?? ''}`)) {
-    throw new Error('That invoice number is already used. Pick another or leave it blank to auto-number.')
+    throw new Error(`That ${/quotes/.test(error.message) ? 'quote' : 'invoice'} number is already used. Pick another or leave it blank to auto-number.`)
   }
   if (error.code === '42P01' || /relation .* does not exist|Could not find the table/i.test(error.message)) {
     throw new Error('Database tables are missing. Run supabase/schema.sql in your Supabase SQL editor.')
@@ -373,6 +378,132 @@ export async function runRecurringNow(id: string): Promise<string> {
 }
 
 // ---------------------------------------------------------------------------
+// Quotes (the database numbers them and works out the totals, see prepare_quote)
+// ---------------------------------------------------------------------------
+
+const QUOTE_COLUMNS =
+  'id, number, status, issue_date, valid_until, currency, total, client_id, client_name, client_company, client_email, client_phone, share_token, responded_at, invoice_id, created_at'
+
+export async function listQuotes(): Promise<QuoteSummary[]> {
+  const { data, error } = await supabase
+    .from('quotes')
+    .select(QUOTE_COLUMNS)
+    .order('issue_date', { ascending: false })
+    .order('created_at', { ascending: false })
+  check(error)
+  return (data ?? []) as QuoteSummary[]
+}
+
+/** Accepted, but not turned into an invoice yet. */
+export async function listQuotesToInvoice(): Promise<QuoteSummary[]> {
+  const { data, error } = await supabase
+    .from('quotes')
+    .select(QUOTE_COLUMNS)
+    .eq('status', 'accepted')
+    .is('invoice_id', null)
+    .order('responded_at')
+  check(error)
+  return (data ?? []) as QuoteSummary[]
+}
+
+export async function getQuote(id: string): Promise<Quote> {
+  const { data, error } = await supabase.from('quotes').select('*').eq('id', id).maybeSingle()
+  check(error)
+  if (!data) throw new Error('Quote not found.')
+  return data as Quote
+}
+
+export async function saveQuote({ id, ...fields }: QuoteDraft): Promise<string> {
+  const query = id ? supabase.from('quotes').update(fields).eq('id', id) : supabase.from('quotes').insert(fields)
+  const { data, error } = await query.select('id').maybeSingle()
+  check(error)
+  if (!data) throw new Error('Quote not found.')
+  return data.id as string
+}
+
+/** Marking it accepted or declined by hand leaves the client's name empty; the database sees to that. */
+export async function setQuoteStatus(id: string, status: Quote['status']): Promise<Quote> {
+  const { data, error } = await supabase.from('quotes').update({ status }).eq('id', id).select('*').single()
+  check(error)
+  return data as Quote
+}
+
+/** Drafts → sent. Other statuses are left alone. */
+export async function markQuoteSent(id: string): Promise<void> {
+  const { error } = await supabase.from('quotes').update({ status: 'sent' }).eq('id', id).eq('status', 'draft')
+  check(error)
+}
+
+export async function deleteQuote(id: string): Promise<void> {
+  const { error } = await supabase.from('quotes').delete().eq('id', id)
+  check(error)
+}
+
+/** Copy a quote as a new draft dated today, valid for the same number of days. */
+export async function duplicateQuote(q: Quote): Promise<string> {
+  const today = todayISO()
+  return saveQuote({
+    client_id: q.client_id,
+    client_name: q.client_name,
+    client_company: q.client_company,
+    client_email: q.client_email,
+    client_phone: q.client_phone,
+    client_address: q.client_address,
+    number: '',
+    status: 'draft',
+    issue_date: today,
+    valid_until: q.valid_until ? addDaysISO(today, Math.max(daysBetween(q.issue_date, q.valid_until), 0)) : null,
+    currency: q.currency,
+    tax_label: q.tax_label,
+    tax_rate: Number(q.tax_rate),
+    discount_type: q.discount_type,
+    discount_value: Number(q.discount_value),
+    notes: q.notes,
+    terms: q.terms,
+    items: q.items,
+  })
+}
+
+/** Makes a draft invoice from an accepted quote (or returns the one already made) → its id. */
+export async function convertQuote(id: string): Promise<string> {
+  const { data, error } = await supabase.rpc('convert_quote', { p_quote_id: id })
+  check(error)
+  return data as string
+}
+
+export const quoteUrl = (token: string) => `${window.location.origin}/q/${token}`
+
+/** Public. Null when the link is invalid, reset, or the quote is a draft. */
+export async function getSharedQuote(token: string): Promise<SharedQuote | null> {
+  const { data, error } = await supabase.rpc('get_shared_quote', { p_token: token })
+  check(error)
+  return (data as SharedQuote | null) ?? null
+}
+
+/** Public: the client accepts (with their name) or declines. */
+export async function respondToQuote(
+  token: string,
+  answer: { accept: boolean; version: string; name: string; note: string },
+): Promise<QuoteAnswer> {
+  const { data, error } = await supabase.rpc('respond_to_quote', {
+    p_token: token,
+    p_accept: answer.accept,
+    p_version: answer.version,
+    p_name: answer.name.trim() || null,
+    p_note: answer.note.trim() || null,
+  })
+  check(error)
+  return data as QuoteAnswer
+}
+
+export async function resetQuoteLink(quoteId: string): Promise<string> {
+  const token = crypto.randomUUID()
+  const { error } = await supabase.from('quotes').update({ share_token: token }).eq('id', quoteId)
+  check(error)
+  return token
+}
+
+// ---------------------------------------------------------------------------
 // Share links
 // ---------------------------------------------------------------------------
 
@@ -434,10 +565,16 @@ export function emailConfigured(): Promise<boolean> {
 }
 
 /** Emails sent (or queued) to the client about an invoice, newest first. */
-export async function listInvoiceEmails(invoiceId: string): Promise<InvoiceEmail[]> {
+export async function listInvoiceEmails(invoiceId: string): Promise<ClientEmail[]> {
   const { data, error } = await supabase.rpc('invoice_emails', { p_invoice_id: invoiceId })
   check(error)
-  return (data ?? []) as InvoiceEmail[]
+  return (data ?? []) as ClientEmail[]
+}
+
+export async function listQuoteEmails(quoteId: string): Promise<ClientEmail[]> {
+  const { data, error } = await supabase.rpc('quote_emails', { p_quote_id: quoteId })
+  check(error)
+  return (data ?? []) as ClientEmail[]
 }
 
 // ---------------------------------------------------------------------------

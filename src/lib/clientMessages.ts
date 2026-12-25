@@ -2,7 +2,7 @@
 // the send dialog, and the mail-app and WhatsApp messages. Runs in the browser and in the Worker: no DOM here.
 import { balanceDue, daysBetween, formatDate, formatMoney } from './format'
 
-export type ClientMessageKind = 'invoice' | 'receipt' | 'reminder'
+export type ClientMessageKind = 'invoice' | 'receipt' | 'reminder' | 'quote'
 
 export interface MessageDoc {
   number: string
@@ -10,6 +10,7 @@ export interface MessageDoc {
   currency: string
   total: number
   amount_paid?: number | null
+  /** An invoice's due date, or the last day a quote is valid. */
   due_date: string | null
 }
 
@@ -41,6 +42,15 @@ export function clientMessage(kind: ClientMessageKind, doc: MessageDoc, business
       lead: `Thank you for your payment of **${formatMoney(doc.total, doc.currency)}** for invoice **${doc.number}**. Your receipt is ready.`,
       cta: 'View receipt',
       linkIntro,
+      footnote: null,
+    }
+  }
+  if (kind === 'quote') {
+    return {
+      subject: `Quote ${doc.number}${from(business)}`,
+      lead: `Here is quote **${doc.number}** for **${formatMoney(doc.total, doc.currency)}**${doc.due_date ? `, valid until ${formatDate(doc.due_date)}` : ''}.`,
+      cta: 'View quote',
+      linkIntro: 'You can view it and accept it here:',
       footnote: null,
     }
   }

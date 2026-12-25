@@ -13,13 +13,15 @@ import { useUndoableDelete } from '../lib/useUndoableDelete'
 import { useMediaQuery } from '../lib/useMediaQuery'
 import type { ClientMessageKind } from '../lib/clientMessages'
 import { PaymentModal } from '../components/PaymentModal'
+import { LastEmail } from '../components/LastEmail'
 import { SendEmailModal } from '../components/SendEmailModal'
+import { ShareModal } from '../components/ShareModal'
 import { messageText } from '../lib/emails'
 import { whatsappUrl } from '../lib/whatsapp'
 import { downloadPdf, docFileName } from '../lib/pdf'
 import { errorMessage } from '../lib/supabase'
 import { useAsync } from '../lib/useAsync'
-import type { DocMode, InvoiceEmail, InvoiceWithItems } from '../lib/types'
+import type { DocMode, InvoiceWithItems } from '../lib/types'
 import { useLoadedProfile } from '../context/ProfileProvider'
 import { useToast } from '../context/ToastProvider'
 import { InvoiceDocument, PaperPreview } from '../components/InvoiceDocument'
@@ -27,7 +29,7 @@ import { RecurringEditor } from '../components/RecurringEditor'
 import { templateFromInvoice } from '../lib/recurring'
 import type { RecurringInput } from '../lib/types'
 import {
-  Button, buttonClass, Card, ConfirmDialog, cx, ErrorBox, inputClass, DocSkeleton, Menu, Modal, StatusBadge,
+  Button, buttonClass, Card, ConfirmDialog, cx, ErrorBox, DocSkeleton, Menu, StatusBadge,
 } from '../components/ui'
 
 export default function InvoiceView({ id }: { id: string }) {
@@ -374,51 +376,14 @@ export default function InvoiceView({ id }: { id: string }) {
         }
       />
 
-      <Modal open={shareOpen} onClose={() => setShareOpen(false)} title="Share with your client">
-        <p className="text-sm text-zinc-600">
-          Anyone with this link can view and download {inv.number} as a PDF, no sign-in needed. Once it's paid, the link shows the receipt.
-        </p>
-        <div className="mt-4 flex gap-2">
-          <input readOnly value={link} onFocus={(e) => e.target.select()} className={inputClass} aria-label="Share link" />
-          <Button
-            onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(link)
-                toast.success('Link copied.')
-              } catch {
-                toast.warning('Copy failed. Select the link and copy it manually.')
-              }
-            }}
-          >
-            <Copy className="size-4" /> Copy
-          </Button>
-        </div>
-        <div className="mt-5 flex items-center justify-between gap-3 border-t border-zinc-100 pt-4">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <a href={whatsapp(paid ? 'receipt' : 'invoice')} target="_blank" rel="noreferrer" className={buttonClass('secondary', 'sm')}>
-              <MessageCircle className="size-4" /> Send on WhatsApp
-            </a>
-            <a href={link} target="_blank" rel="noreferrer" className="text-sm font-medium text-indigo-600 hover:text-indigo-500">
-              Preview what your client sees
-            </a>
-          </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            loading={busy === 'reset'}
-            title="The current link stops working"
-            onClick={() =>
-              run('reset', async () => {
-                const token = await resetShareLink(inv.id)
-                setData({ ...inv, share_token: token })
-                toast.success('New link created. The old one no longer works.')
-              })
-            }
-          >
-            <RotateCcw className="size-3.5" /> Reset link
-          </Button>
-        </div>
-      </Modal>
+      <ShareModal
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        link={link}
+        whatsapp={whatsapp(paid ? 'receipt' : 'invoice')}
+        text={`Anyone with this link can view and download ${inv.number} as a PDF, no sign-in needed. Once it’s paid, the link shows the receipt.`}
+        onReset={async () => setData({ ...inv, share_token: await resetShareLink(inv.id) })}
+      />
 
       <RecurringEditor
         open={!!recurringDraft}
@@ -431,35 +396,5 @@ export default function InvoiceView({ id }: { id: string }) {
       />
 
     </>
-  )
-}
-
-const EMAIL_LABELS: Record<InvoiceEmail['kind'], string> = {
-  invoice_email: 'Emailed',
-  receipt_email: 'Receipt emailed',
-  reminder_email: 'Reminder emailed',
-  client_reminder_before: 'Reminder emailed automatically',
-  client_reminder_after: 'Reminder emailed automatically',
-}
-
-/** "Emailed to daniel@… on 26 Dec 2026", or that the last email is queued or failed. */
-function LastEmail({ emails }: { emails: InvoiceEmail[] }) {
-  const last = emails[0]
-  if (!last) return null
-  const to = last.recipient ?? 'the client'
-  const on = formatDate(toISODate(new Date(last.sent_at ?? last.created_at)))
-  const failed = last.status === 'failed'
-  const sent = emails.filter((e) => e.status === 'sent').length
-  return (
-    <p className={cx('mt-1 flex items-center gap-1.5 text-xs', failed ? 'text-red-600' : 'text-zinc-500')}>
-      <Mail className="size-3.5 shrink-0" />
-      <span className="min-w-0 truncate">
-        {failed
-          ? `The email to ${to} on ${on} couldn’t be sent`
-          : last.status === 'sent'
-            ? `${EMAIL_LABELS[last.kind]} to ${to} on ${on}${sent > 1 ? ` · ${sent} emails in total` : ''}`
-            : `Email to ${to} is on its way`}
-      </span>
-    </p>
   )
 }

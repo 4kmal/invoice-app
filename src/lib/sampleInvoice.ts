@@ -22,6 +22,8 @@ export const SAMPLE_PROFILE: BusinessProfile = {
   default_terms: null,
   invoice_prefix: 'INV-',
   next_invoice_number: 43,
+  quote_prefix: 'QUO-',
+  next_quote_number: 1,
   monthly_goal: null,
   tax_reserve_pct: 0,
   billable_hours: null,

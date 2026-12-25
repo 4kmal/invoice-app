@@ -16,20 +16,28 @@ import InvoiceView from './pages/InvoiceView'
 import Clients from './pages/Clients'
 import Settings from './pages/Settings'
 import Recurring from './pages/Recurring'
+import Quotes from './pages/Quotes'
+import QuoteView from './pages/QuoteView'
+import More from './pages/More'
 import SharedInvoice from './pages/SharedInvoice'
+import SharedQuote from './pages/SharedQuote'
 import { PageLoader } from './components/ui'
 
 // Charts (Recharts) load only when Insights is opened.
 const Insights = lazy(() => import('./pages/Insights'))
 
 // Keyed by id so moving between invoices (or new → edit) starts with fresh state.
-function EditorRoute() {
+function EditorRoute({ kind = 'invoice' }: { kind?: 'invoice' | 'quote' }) {
   const { id } = useParams()
-  return <InvoiceEditor key={id ?? 'new'} id={id} />
+  return <InvoiceEditor key={`${kind}-${id ?? 'new'}`} id={id} kind={kind} />
 }
 function ViewRoute() {
   const { id } = useParams()
   return <InvoiceView key={id} id={id!} />
+}
+function QuoteRoute() {
+  const { id } = useParams()
+  return <QuoteView key={id} id={id!} />
 }
 
 export default function App() {
@@ -46,6 +54,7 @@ export default function App() {
                 <Route path="/terms" element={<Terms />} />
                 {/* Public, no sign-in: a client opens the invoice you shared */}
                 <Route path="/i/:token" element={<SharedInvoice />} />
+                <Route path="/q/:token" element={<SharedQuote />} />
                 <Route element={<AppLayout signedOutHome={<Landing />} />}>
                   <Route index element={<Dashboard />} />
                   <Route path="invoices" element={<Invoices />} />
@@ -53,6 +62,10 @@ export default function App() {
                   <Route path="recurring" element={<Recurring />} />
                   <Route path="invoices/:id" element={<ViewRoute />} />
                   <Route path="invoices/:id/edit" element={<EditorRoute />} />
+                  <Route path="quotes" element={<Quotes />} />
+                  <Route path="quotes/new" element={<EditorRoute kind="quote" />} />
+                  <Route path="quotes/:id" element={<QuoteRoute />} />
+                  <Route path="quotes/:id/edit" element={<EditorRoute kind="quote" />} />
                   <Route
                     path="insights"
                     element={
@@ -63,6 +76,7 @@ export default function App() {
                   />
                   <Route path="clients" element={<Clients />} />
                   <Route path="settings" element={<Settings />} />
+                  <Route path="more" element={<More />} />
                 </Route>
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>

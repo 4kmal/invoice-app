@@ -1,30 +1,30 @@
-import { shareUrl } from './api'
+import { quoteUrl, shareUrl } from './api'
 import { clientMessage, type ClientMessageKind } from './clientMessages'
 import { todayISO } from './format'
 import { stripBold } from './richtext'
-import type { BusinessProfile, Invoice } from './types'
+import type { BusinessProfile, Invoice, InvoiceStatus, QuoteStatus } from './types'
 
-/** The invoice fields a message to the client needs. */
-export type EmailableInvoice = Pick<
+/** What a message to the client needs from an invoice, or from a quote (see emailableQuote). */
+export type EmailableDoc = Pick<
   Invoice,
-  'id' | 'status' | 'number' | 'client_name' | 'client_email' | 'client_phone' | 'currency' | 'total' | 'due_date' | 'share_token'
-> & { amount_paid?: number | null }
+  'id' | 'number' | 'client_name' | 'client_email' | 'client_phone' | 'currency' | 'total' | 'due_date' | 'share_token'
+> & { status: InvoiceStatus | QuoteStatus; amount_paid?: number | null }
 
 type Sender = Pick<BusinessProfile, 'business_name'>
 
 /** The message as plain text, with the share link: for the preview, the user's own mail app, and chat. */
 export function messageText(
   kind: ClientMessageKind,
-  inv: EmailableInvoice,
+  doc: EmailableDoc,
   profile: Sender,
   note = '',
 ): { subject: string; body: string } {
-  const m = clientMessage(kind, inv, profile.business_name, todayISO())
+  const m = clientMessage(kind, doc, profile.business_name, todayISO())
   const body = [
-    `Hi ${inv.client_name?.trim() || 'there'},`,
+    `Hi ${doc.client_name?.trim() || 'there'},`,
     note.trim(),
     stripBold(m.lead),
-    `${m.linkIntro}\n${shareUrl(inv.share_token)}`,
+    `${m.linkIntro}\n${kind === 'quote' ? quoteUrl(doc.share_token) : shareUrl(doc.share_token)}`,
     m.footnote,
     `Thank you,\n${profile.business_name ?? ''}`.trim(),
   ]

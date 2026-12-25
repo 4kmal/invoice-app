@@ -4,12 +4,16 @@ import { ArrowLeft, Eye, History, Plus, Trash2 } from 'lucide-react'
 import { serializeDraft, useDraftAutosave } from '../lib/useDraftAutosave'
 import { MOD_LABEL, useHotkeys } from '../lib/useHotkeys'
 import { useAuth } from '../context/AuthProvider'
-import { getInvoice, listClients, listItemHistory, saveClient, saveInvoice, type ItemSuggestion } from '../lib/api'
+import {
+  getInvoice, getQuote, listClients, listItemHistory, saveClient, saveInvoice, saveQuote, type ItemSuggestion,
+} from '../lib/api'
 import { addDaysISO, allCurrencies, COMMON_CURRENCIES, currencyName, daysBetween, formatMoney, todayISO } from '../lib/format'
 import { errorMessage } from '../lib/supabase'
 import { computeTotals, lineAmount } from '../lib/totals'
 import { useAsync } from '../lib/useAsync'
-import type { BusinessProfile, Client, DiscountType, DocData, InvoiceStatus, InvoiceWithItems } from '../lib/types'
+import type {
+  BusinessProfile, Client, DiscountType, DocData, InvoiceStatus, InvoiceWithItems, LineItem, Quote, QuoteStatus,
+} from '../lib/types'
 import { useLoadedProfile, useProfile } from '../context/ProfileProvider'
 import { useToast } from '../context/ToastProvider'
 import { InvoiceDocument, PaperPreview } from '../components/InvoiceDocument'
@@ -33,9 +37,9 @@ interface FormState {
   client_phone: string
   client_address: string
   number: string
-  status: InvoiceStatus
+  status: InvoiceStatus | QuoteStatus
   issue_date: string
-  due_date: string // '' = due on receipt
+  due_date: string // '' = due on receipt; for a quote, the last day it's valid ('' = no end date)
   currency: string
   tax_label: string
   tax_rate: string
@@ -47,6 +51,13 @@ interface FormState {
   payment_method: string | null
   payment_reference: string | null
 }
+
+type FormSource = Pick<
+  InvoiceWithItems,
+  | 'client_id' | 'client_name' | 'client_company' | 'client_email' | 'client_phone' | 'client_address' | 'number' | 'status' | 'issue_date'
+  | 'due_date' | 'currency' | 'tax_label' | 'tax_rate' | 'discount_type' | 'discount_value' | 'notes' | 'terms' | 'paid_at'
+  | 'payment_method' | 'payment_reference'
+>
 
 let rowSeq = 0
 const newRow = (init?: Partial<ItemRow>): ItemRow => ({
@@ -63,8 +74,37 @@ const num = (s: string) => {
 }
 const blankToNull = (s: string) => (s.trim() ? s.trim() : null)
 
-function blankForm(profile: BusinessProfile): FormState {
+type Kind = 'invoice' | 'quote'
+const QUOTE_DAYS = 30
+
+/** Loading and saving, the parts that differ between an invoice and a quote. Everything else is one form. */
+const STORE: Record<Kind, {
+  load: (id: string) => Promise<{ form: FormState; items: LineItem[] }>
+  save: (id: string | undefined, form: FormState, items: LineItem[]) => Promise<string>
+}> = {
+  invoice: {
+    load: async (id) => {
+      const inv = await getInvoice(id)
+      return { form: formFromInvoice(inv), items: inv.invoice_items }
+    },
+    save: (id, form, items) => saveInvoice({ id, ...toDraftFields(form), status: form.status as InvoiceStatus }, items),
+  },
+  quote: {
+    load: async (id) => {
+      const q = await getQuote(id)
+      if (q.status === 'accepted') throw new Error('This quote has been accepted, so it can’t be changed. Duplicate it to make a new version.')
+      return { form: formFromQuote(q), items: q.items }
+    },
+    save: (id, form, items) => {
+      const { due_date, paid_at: _p, payment_method: _m, payment_reference: _r, ...fields } = toDraftFields(form)
+      return saveQuote({ id, ...fields, valid_until: due_date, status: form.status as QuoteStatus, items })
+    },
+  },
+}
+
+function blankForm(profile: BusinessProfile, kind: Kind): FormState {
   const today = todayISO()
+  const days = kind === 'quote' ? QUOTE_DAYS : profile.default_due_days
   return {
     client_id: null,
     client_name: '',
@@ -75,13 +115,14 @@ function blankForm(profile: BusinessProfile): FormState {
     number: '',
     status: 'draft',
     issue_date: today,
-    due_date: profile.default_due_days > 0 ? addDaysISO(today, profile.default_due_days) : '',
+    due_date: days > 0 ? addDaysISO(today, days) : '',
     currency: profile.default_currency,
     tax_label: profile.default_tax_label,
     tax_rate: String(Number(profile.default_tax_rate) || ''),
     discount_type: 'percent',
     discount_value: '',
-    notes: profile.default_notes ?? '',
+    // Usually a thank-you for paying; convert_quote adds it to the invoice.
+    notes: kind === 'quote' ? '' : (profile.default_notes ?? ''),
     terms: profile.default_terms ?? '',
     paid_at: null,
     payment_method: null,
@@ -89,7 +130,7 @@ function blankForm(profile: BusinessProfile): FormState {
   }
 }
 
-function formFromInvoice(inv: InvoiceWithItems): FormState {
+function formFromInvoice(inv: Omit<FormSource, 'status'> & { status: FormState['status'] }): FormState {
   return {
     client_id: inv.client_id,
     client_name: inv.client_name ?? '',
@@ -114,8 +155,14 @@ function formFromInvoice(inv: InvoiceWithItems): FormState {
   }
 }
 
-export default function InvoiceEditor({ id }: { id?: string }) {
+const formFromQuote = (q: Quote): FormState =>
+  formFromInvoice({ ...q, due_date: q.valid_until, paid_at: null, payment_method: null, payment_reference: null })
+
+/** Creates and edits invoices, and quotes with `kind="quote"`. */
+export default function InvoiceEditor({ id, kind = 'invoice' }: { id?: string; kind?: Kind }) {
   const isNew = !id
+  const quote = kind === 'quote'
+  const base = quote ? '/quotes' : '/invoices'
   const profile = useLoadedProfile()
   const { reload: reloadProfile } = useProfile()
   const navigate = useNavigate()
@@ -125,12 +172,12 @@ export default function InvoiceEditor({ id }: { id?: string }) {
   const clientsQ = useAsync(listClients, [])
   const itemHistoryQ = useAsync(listItemHistory, [])
 
-  const [form, setForm] = useState<FormState | null>(() => (isNew ? blankForm(profile) : null))
+  const [form, setForm] = useState<FormState | null>(() => (isNew ? blankForm(profile, kind) : null))
   const [items, setItems] = useState<ItemRow[]>(() => (isNew ? [newRow()] : []))
   const [loadError, setLoadError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [saveToBook, setSaveToBook] = useState(true)
-  const [saving, setSaving] = useState<InvoiceStatus | 'send' | null>(null)
+  const [saving, setSaving] = useState<FormState['status'] | 'send' | null>(null)
   const [previewOpen, setPreviewOpen] = useState(false)
   // "Using Acme's defaults" note, with what it replaced (for Undo).
   const [defaultsNote, setDefaultsNote] = useState<{ name: string; summary: string; prev: Partial<FormState> } | null>(null)
@@ -138,17 +185,17 @@ export default function InvoiceEditor({ id }: { id?: string }) {
   const [suggest, setSuggest] = useState<{ rowKey: string; active: number } | null>(null)
   // What was loaded, to tell whether anything changed (null while loading).
   const [baseline, setBaseline] = useState<string | null>(() =>
-    isNew && !params.get('client') ? serializeDraft(blankForm(profile), stripKeys([newRow()])) : null,
+    isNew && !params.get('client') ? serializeDraft(blankForm(profile, kind), stripKeys([newRow()])) : null,
   )
 
-  // Load an existing invoice
+  // Load an existing invoice or quote
   useEffect(() => {
     if (!id) return
-    getInvoice(id)
-      .then((inv) => {
-        const f = formFromInvoice(inv)
-        const rows = inv.invoice_items.length
-          ? inv.invoice_items.map((i) =>
+    STORE[kind]
+      .load(id)
+      .then(({ form: f, items: saved }) => {
+        const rows = saved.length
+          ? saved.map((i) =>
               newRow({
                 description: i.description,
                 quantity: String(Number(i.quantity)),
@@ -161,7 +208,7 @@ export default function InvoiceEditor({ id }: { id?: string }) {
         setBaseline(serializeDraft(f, stripKeys(rows)))
       })
       .catch((err) => setLoadError(errorMessage(err)))
-  }, [id])
+  }, [id, kind])
 
   const clients = clientsQ.data ?? []
 
@@ -170,8 +217,8 @@ export default function InvoiceEditor({ id }: { id?: string }) {
   useEffect(() => {
     if (!preselect || !clientsQ.data) return
     const c = clientsQ.data.find((x) => x.id === preselect)
-    const f = blankForm(profile)
-    const next = c ? { ...f, ...clientFields(c), ...clientDefaults(f, c).patch } : f
+    const f = blankForm(profile, kind)
+    const next = c ? { ...f, ...clientFields(c), ...clientDefaults(f, c, kind).patch } : f
     setForm((cur) => (cur && !cur.client_id ? next : cur))
     setBaseline(serializeDraft(next, stripKeys([newRow()])))
     // profile is stable for the life of the editor
@@ -180,7 +227,7 @@ export default function InvoiceEditor({ id }: { id?: string }) {
 
   const draft = useDraftAutosave<FormState, Omit<ItemRow, 'key'>>({
     userId: user?.id ?? 'anon',
-    docId: id,
+    docId: quote ? `quote-${id ?? 'new'}` : id,
     form,
     items: stripKeys(items),
     baseline,
@@ -197,16 +244,19 @@ export default function InvoiceEditor({ id }: { id?: string }) {
     if (!form) return null
     return {
       ...toDraftFields(form),
+      status: quote ? 'draft' : (form.status as InvoiceStatus),
       items: items.map((r) => ({ description: r.description, quantity: num(r.quantity), unit_price: num(r.unit_price) })),
     }
-  }, [form, items])
+  }, [form, items, quote])
 
   if (loadError) return <ErrorBox message={loadError} />
   if (!form || !docData) return <EditorSkeleton />
 
   const totals = computeTotals(docData.items, form.discount_type, num(form.discount_value), num(form.tax_rate))
   const money = (n: number) => formatMoney(n, form.currency)
-  const nextNumber = `${profile.invoice_prefix}${String(profile.next_invoice_number).padStart(4, '0')}`
+  const nextNumber = quote
+    ? `${profile.quote_prefix}${String(profile.next_quote_number).padStart(4, '0')}`
+    : `${profile.invoice_prefix}${String(profile.next_invoice_number).padStart(4, '0')}`
   const termDays = form.due_date ? daysBetween(form.issue_date, form.due_date) : 0
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((f) => (f ? { ...f, [key]: value } : f))
@@ -221,8 +271,8 @@ export default function InvoiceEditor({ id }: { id?: string }) {
       )
       return
     }
-    // A new invoice or draft takes the client's own currency / tax / due days (only the ones they have).
-    const { patch, prev, summary } = isNew || form?.status === 'draft' ? clientDefaults(form!, c) : { patch: {}, prev: {}, summary: '' }
+    // A new document or draft takes the client's own currency / tax / due days (only the ones they have).
+    const { patch, prev, summary } = isNew || form?.status === 'draft' ? clientDefaults(form!, c, kind) : { patch: {}, prev: {}, summary: '' }
     setDefaultsNote(summary ? { name: c.name, summary, prev } : null)
     setForm((f) => (f ? { ...f, ...clientFields(c), ...patch } : f))
   }
@@ -255,16 +305,18 @@ export default function InvoiceEditor({ id }: { id?: string }) {
     setForm((f) => (f ? { ...f, issue_date: date, due_date: f.due_date && date ? addDaysISO(date, termDays) : f.due_date } : f))
   }
 
-  /** `thenSend`: open the send dialog on the saved invoice. */
-  async function save(nextStatus: InvoiceStatus, thenSend = false) {
+  /** `thenSend`: open the send dialog on the saved document. */
+  async function save(nextStatus: FormState['status'], thenSend = false) {
     if (!form) return
     setFormError(null)
     const rows = items.filter((r) => r.description.trim() || num(r.unit_price))
-    if (!form.client_name.trim()) return setFormError('Add who this invoice is for (client name).')
+    if (!form.client_name.trim()) return setFormError(`Add who this ${kind} is for (client name).`)
     if (rows.length === 0) return setFormError('Add at least one line item.')
     if (rows.some((r) => !r.description.trim())) return setFormError('Every line item needs a description.')
     if (!form.issue_date) return setFormError('Pick an issue date.')
-    if (form.due_date && form.due_date < form.issue_date) return setFormError("The due date can't be before the issue date.")
+    if (form.due_date && form.due_date < form.issue_date) {
+      return setFormError(`The ${quote ? '“valid until”' : 'due'} date can't be before the ${quote ? 'quote' : 'issue'} date.`)
+    }
 
     setSaving(thenSend ? 'send' : nextStatus)
     try {
@@ -282,18 +334,19 @@ export default function InvoiceEditor({ id }: { id?: string }) {
         set('client_id', c.id) // so a retry after an error doesn't create the client twice
         clientsQ.setData([...clients, c])
       }
-      const savedId = await saveInvoice(
-        { id, ...toDraftFields({ ...form, client_id: clientId }), status: nextStatus },
+      const savedId = await STORE[kind].save(
+        id,
+        { ...form, client_id: clientId, status: nextStatus },
         rows.map((r) => ({ description: r.description.trim(), quantity: num(r.quantity), unit_price: num(r.unit_price) })),
       )
       if (isNew) void reloadProfile() // the next auto-number moved on
       draft.finish()
       // A new invoice often comes in a batch: offer the next one straight away.
       toast.success(
-        isNew ? 'Invoice created.' : 'Invoice saved.',
-        isNew ? { action: { label: 'New invoice', onClick: () => navigate('/invoices/new') } } : undefined,
+        `${quote ? 'Quote' : 'Invoice'} ${isNew ? 'created' : 'saved'}.`,
+        isNew ? { action: { label: `New ${kind}`, onClick: () => navigate(`${base}/new`) } } : undefined,
       )
-      navigate(`/invoices/${savedId}${thenSend ? '?send=1' : ''}`)
+      navigate(`${base}/${savedId}${thenSend ? '?send=1' : ''}`)
     } catch (err) {
       setFormError(errorMessage(err))
     } finally {
@@ -301,7 +354,8 @@ export default function InvoiceEditor({ id }: { id?: string }) {
     }
   }
 
-  const isDraft = form.status === 'draft'
+  // Editing a declined quote starts a new round: it's a draft again until you send it.
+  const isDraft = form.status === 'draft' || form.status === 'declined'
 
   function addLine() {
     const row = newRow()
@@ -351,13 +405,13 @@ export default function InvoiceEditor({ id }: { id?: string }) {
   return (
     <>
       <Link
-        to={id ? `/invoices/${id}` : '/invoices'}
+        to={id ? `${base}/${id}` : base}
         className="mb-3 inline-flex items-center gap-1 text-sm text-zinc-500 hover:text-zinc-900"
       >
-        <ArrowLeft className="size-4" /> {id ? 'Back to invoice' : 'Invoices'}
+        <ArrowLeft className="size-4" /> {id ? `Back to ${kind}` : quote ? 'Quotes' : 'Invoices'}
       </Link>
       <PageHeader
-        title={isNew ? 'New invoice' : `Edit ${form.number}`}
+        title={isNew ? `New ${kind}` : `Edit ${form.number}`}
         description={isNew ? 'Fill in the details. The preview updates as you type.' : undefined}
         actions={<div className="hidden flex-wrap gap-2 sm:flex">{actions}</div>}
       />
@@ -379,7 +433,7 @@ export default function InvoiceEditor({ id }: { id?: string }) {
         <div className="space-y-6">
           {/* Client */}
           <Card className="p-5">
-            <h2 className="mb-4 font-semibold text-zinc-900">Bill to</h2>
+            <h2 className="mb-4 font-semibold text-zinc-900">{quote ? 'Prepared for' : 'Bill to'}</h2>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Saved client" className="sm:col-span-2">
                 {(fid) => (
@@ -458,7 +512,7 @@ export default function InvoiceEditor({ id }: { id?: string }) {
           <Card className="p-5">
             <h2 className="mb-4 font-semibold text-zinc-900">Details</h2>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Invoice number" hint={isNew ? 'Leave blank to number automatically.' : undefined}>
+              <Field label={quote ? 'Quote number' : 'Invoice number'} hint={isNew ? 'Leave blank to number automatically.' : undefined}>
                 {(fid) => (
                   <input id={fid} value={form.number} onChange={(e) => set('number', e.target.value)}
                     className={inputClass} placeholder={`${nextNumber} (auto)`} />
@@ -480,12 +534,15 @@ export default function InvoiceEditor({ id }: { id?: string }) {
                   </select>
                 )}
               </Field>
-              <Field label="Issue date">
+              <Field label={quote ? 'Date' : 'Issue date'}>
                 {(fid) => (
                   <input id={fid} type="date" required value={form.issue_date} onChange={(e) => setIssueDate(e.target.value)} className={inputClass} />
                 )}
               </Field>
-              <Field label="Due date" hint={form.due_date ? undefined : 'Due on receipt.'}>
+              <Field
+                label={quote ? 'Valid until' : 'Due date'}
+                hint={quote ? (form.due_date ? 'The client can accept it up to and including this day.' : 'No end date.') : form.due_date ? undefined : 'Due on receipt.'}
+              >
                 {(fid) => (
                   <input id={fid} type="date" value={form.due_date} min={form.issue_date}
                     onChange={(e) => set('due_date', e.target.value)} className={inputClass} />
@@ -493,7 +550,7 @@ export default function InvoiceEditor({ id }: { id?: string }) {
               </Field>
               <div className="flex flex-wrap gap-1.5 sm:col-span-2">
                 {[
-                  { label: 'On receipt', days: null },
+                  { label: quote ? 'No end date' : 'On receipt', days: null },
                   { label: '7 days', days: 7 },
                   { label: '14 days', days: 14 },
                   { label: '30 days', days: 30 },
@@ -682,7 +739,7 @@ export default function InvoiceEditor({ id }: { id?: string }) {
 
           {/* Notes */}
           <Card className="grid gap-4 p-5 sm:grid-cols-2">
-            <Field label="Notes" hint="Shown on the invoice, e.g. a thank-you or project summary.">
+            <Field label="Notes" hint={quote ? 'Shown on the quote, e.g. what’s included and what isn’t.' : 'Shown on the invoice, e.g. a thank-you or project summary.'}>
               {(fid) => (
                 <RichTextarea id={fid} rows={3} value={form.notes} onValueChange={(v) => set('notes', v)} className={inputClass} />
               )}
@@ -703,14 +760,14 @@ export default function InvoiceEditor({ id }: { id?: string }) {
         <div className="sticky top-6 hidden xl:block">
           <p className="mb-2 text-xs font-medium tracking-wide text-zinc-400 uppercase">Live preview</p>
           <PaperPreview>
-            <InvoiceDocument data={docData} profile={profile} mode="invoice" />
+            <InvoiceDocument data={docData} profile={profile} mode={kind} />
           </PaperPreview>
         </div>
       </div>
 
       <Modal open={previewOpen} onClose={() => setPreviewOpen(false)} title="Preview" size="lg">
         <PaperPreview>
-          <InvoiceDocument data={docData} profile={profile} mode="invoice" />
+          <InvoiceDocument data={docData} profile={profile} mode={kind} />
         </PaperPreview>
       </Modal>
 
@@ -725,9 +782,9 @@ export default function InvoiceEditor({ id }: { id?: string }) {
 
 /**
  * The client's own invoice defaults as a form patch: only the fields the client sets, and only where they
- * differ from the form. `prev` holds the replaced values (for Undo); `summary` reads e.g. "MYR · SST 8% · due in 30 days".
+ * differ from the form. Due days don't apply to a quote. `prev` holds the replaced values (for Undo); `summary` reads e.g. "MYR · SST 8% · due in 30 days".
  */
-function clientDefaults(f: FormState, c: Client): { patch: Partial<FormState>; prev: Partial<FormState>; summary: string } {
+function clientDefaults(f: FormState, c: Client, kind: Kind): { patch: Partial<FormState>; prev: Partial<FormState>; summary: string } {
   const patch: Partial<FormState> = {}
   const parts: string[] = []
   if (c.default_currency && c.default_currency !== f.currency) {
@@ -740,7 +797,7 @@ function clientDefaults(f: FormState, c: Client): { patch: Partial<FormState>; p
     if (rate !== null) patch.tax_rate = rate
     parts.push(`${c.default_tax_label ?? f.tax_label} ${Number(rate ?? f.tax_rate) || 0}%`)
   }
-  if (c.default_due_days !== null) {
+  if (c.default_due_days !== null && kind === 'invoice') {
     const due = c.default_due_days > 0 ? addDaysISO(f.issue_date, c.default_due_days) : ''
     if (due !== f.due_date) {
       patch.due_date = due
@@ -804,7 +861,6 @@ function toDraftFields(f: FormState) {
     client_phone: blankToNull(f.client_phone),
     client_address: blankToNull(f.client_address),
     number: f.number.trim(),
-    status: f.status,
     issue_date: f.issue_date,
     due_date: f.due_date || null,
     currency: f.currency,

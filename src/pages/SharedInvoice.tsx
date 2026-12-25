@@ -1,16 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useParams } from 'react-router'
-import { CheckCircle2, Download, FileX2, ImageDown, Printer } from 'lucide-react'
+import { CheckCircle2, ImageDown } from 'lucide-react'
 import { claimPayment, getSharedInvoice } from '../lib/api'
 import { paymentQr } from '../lib/branding'
 import { balanceDue, formatDate, formatMoney } from '../lib/format'
-import { downloadPdf, docFileName } from '../lib/pdf'
 import { errorMessage } from '../lib/supabase'
 import { computeTotals } from '../lib/totals'
 import { useAsync } from '../lib/useAsync'
-import type { BusinessProfile, DocData, DocMode, SharedInvoice as Shared } from '../lib/types'
-import { useToast } from '../context/ToastProvider'
-import { InvoiceDocument, PaperPreview } from '../components/InvoiceDocument'
+import type { DocData, SharedInvoice as Shared } from '../lib/types'
+import { SharedNotFound, SharedPage, sharedProfile } from '../components/SharedPage'
 import { Button, buttonClass, Card, Field, inputClass, PageLoader } from '../components/ui'
 
 /** Public invoice/receipt for clients: /i/<share_token>. No sign-in needed. */
@@ -19,84 +17,41 @@ export default function SharedInvoice() {
   const { data, error, loading } = useAsync(() => getSharedInvoice(token), [token])
 
   if (loading && data === null) return <PageLoader />
-  if (error || !data) return <NotFound message={error ? 'This invoice could not be loaded. Please try again later.' : undefined} />
+  if (error || !data) return <SharedNotFound word="Invoice" message={error ? 'This invoice could not be loaded. Please try again later.' : undefined} />
   return <SharedView shared={data} token={token} />
 }
 
 function SharedView({ shared, token }: { shared: Shared; token: string }) {
-  const toast = useToast()
-  const [busy, setBusy] = useState(false)
   const data: DocData = { ...shared.invoice, items: shared.items }
   const paid = data.status === 'paid'
-  const mode: DocMode = paid ? 'receipt' : 'invoice'
-  const profile = toProfile(shared)
+  const profile = sharedProfile(shared.profile, data.currency)
   const total = computeTotals(data.items, data.discount_type, Number(data.discount_value), Number(data.tax_rate)).total
   const owed = balanceDue({ total, amount_paid: data.amount_paid })
   const from = profile.business_name || 'your supplier'
-
-  useEffect(() => {
-    const previous = document.title
-    document.title = docFileName(data, mode)
-    return () => {
-      document.title = previous
-    }
-  }, [data.number, mode]) // eslint-disable-line react-hooks/exhaustive-deps
+  const money = (n: number) => formatMoney(n, data.currency)
+  const amount = !paid && Number(data.amount_paid) > 0 ? `${money(owed)} still owed of ${money(total)}` : money(total)
+  const when = paid ? 'Paid. Thank you!' : data.due_date ? `Due ${formatDate(data.due_date)}` : 'Due on receipt'
 
   return (
-    <div className="min-h-dvh bg-zinc-100 print:bg-white">
-      <header className="border-b border-zinc-200 bg-surface print:hidden">
-        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-zinc-900">
-              {paid ? 'Receipt' : 'Invoice'} {data.number} from {from}
-            </p>
-            <p className="text-xs text-zinc-500">
-              {!paid && Number(data.amount_paid) > 0
-                ? `${formatMoney(owed, data.currency)} still owed of ${formatMoney(total, data.currency)}`
-                : formatMoney(total, data.currency)}{' '}
-              · {paid ? 'Paid. Thank you!' : data.due_date ? `Due ${formatDate(data.due_date)}` : 'Due on receipt'}
-            </p>
-          </div>
-          <div className="flex gap-2">
-            <Button variant="secondary" size="sm" onClick={() => window.print()}>
-              <Printer className="size-4" /> Print
-            </Button>
-            <Button
-              size="sm"
-              loading={busy}
-              onClick={async () => {
-                setBusy(true)
-                try {
-                  await downloadPdf(data, profile, mode)
-                } catch (err) {
-                  toast.error(errorMessage(err))
-                } finally {
-                  setBusy(false)
-                }
-              }}
-            >
-              <Download className="size-4" /> Download PDF
-            </Button>
-          </div>
-        </div>
-      </header>
-      <main className="mx-auto max-w-4xl px-4 py-6 print:m-0 print:max-w-none print:p-0">
-        {!paid && owed > 0 && (
-          <PayPanel
-            token={token}
-            from={from}
-            number={data.number}
-            amount={formatMoney(owed, data.currency)}
-            qr={paymentQr(profile, data, owed)}
-            hasDetails={!!profile.payment_details || profile.payment_logos.length > 0}
-            alreadyClaimed={shared.payment_claimed}
-          />
-        )}
-        <PaperPreview>
-          <InvoiceDocument data={data} profile={profile} mode={mode} />
-        </PaperPreview>
-      </main>
-    </div>
+    <SharedPage
+      title={`${paid ? 'Receipt' : 'Invoice'} ${data.number} from ${from}`}
+      subtitle={`${amount} · ${when}`}
+      data={data}
+      profile={profile}
+      mode={paid ? 'receipt' : 'invoice'}
+    >
+      {!paid && owed > 0 && (
+        <PayPanel
+          token={token}
+          from={from}
+          number={data.number}
+          amount={money(owed)}
+          qr={paymentQr(profile, data, owed)}
+          hasDetails={!!profile.payment_details || profile.payment_logos.length > 0}
+          alreadyClaimed={shared.payment_claimed}
+        />
+      )}
+    </SharedPage>
   )
 }
 
@@ -138,7 +93,7 @@ function PayPanel({
 
   if (step === 'done') {
     return (
-      <Card className="mb-6 flex items-start gap-3 p-5 print:hidden">
+      <Card className="flex items-start gap-3 p-5">
         <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-emerald-600" />
         <p className="text-sm text-zinc-700" role="status">
           <strong className="font-semibold text-zinc-900">Thank you. We’ve told {from} that you’ve paid.</strong>{' '}
@@ -149,7 +104,7 @@ function PayPanel({
   }
 
   return (
-    <Card className="mb-6 flex flex-col gap-5 p-5 sm:flex-row sm:items-center print:hidden">
+    <Card className="flex flex-col gap-5 p-5 sm:flex-row sm:items-center">
       {qr && <img src={qr} alt="Payment QR code" className="max-h-72 w-52 self-center rounded-lg bg-white object-contain p-2 ring-1 ring-zinc-200 sm:w-40" />}
       <div className="min-w-0 flex-1">
         <h2 className="text-base font-semibold text-zinc-900">Pay {amount}</h2>
@@ -194,42 +149,5 @@ function PayPanel({
         )}
       </div>
     </Card>
-  )
-}
-
-function toProfile(s: Shared): BusinessProfile {
-  return {
-    user_id: '',
-    default_tax_label: 'Tax',
-    default_tax_rate: 0,
-    default_due_days: 14,
-    default_notes: null,
-    default_terms: null,
-    invoice_prefix: '',
-    next_invoice_number: 1,
-    monthly_goal: null,
-    tax_reserve_pct: 0,
-    billable_hours: null,
-    timezone: 'UTC',
-    ...s.profile,
-    default_currency: s.profile.default_currency ?? s.invoice.currency,
-    payment_logos: s.profile.payment_logos ?? [],
-    payment_qr: s.profile.payment_qr ?? null,
-  }
-}
-
-function NotFound({ message }: { message?: string }) {
-  return (
-    <div className="flex min-h-dvh items-center justify-center bg-zinc-100 px-4">
-      <div className="max-w-sm rounded-xl bg-surface p-8 text-center shadow-sm ring-1 ring-zinc-200">
-        <div className="mx-auto mb-4 flex size-12 items-center justify-center rounded-full bg-zinc-100 text-zinc-500">
-          <FileX2 className="size-5" />
-        </div>
-        <h1 className="text-base font-semibold text-zinc-900">Invoice not available</h1>
-        <p className="mt-1 text-sm text-zinc-500">
-          {message ?? 'This link is invalid or has been replaced. Please ask the sender for a new link.'}
-        </p>
-      </div>
-    </div>
   )
 }

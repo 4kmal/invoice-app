@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { NavLink, Link, Outlet, Navigate, useLocation } from 'react-router'
-import { LayoutDashboard, FileText, Users, Settings, Plus, LogOut, ChartColumn, Moon, Sun } from 'lucide-react'
+import { ChartColumn, Ellipsis, FileText, LayoutDashboard, LogOut, Moon, Plus, ScrollText, Settings, Sun, Users } from 'lucide-react'
 import { useAuth, wasSignedIn } from '../context/AuthProvider'
 import { useProfile } from '../context/ProfileProvider'
 import { useTheme } from '../context/ThemeProvider'
@@ -8,13 +8,17 @@ import { SambalLogo } from './SambalLogo'
 import { GlobalShortcuts } from './Shortcuts'
 import { buttonClass, cx, ErrorBox, PageLoader, Skeleton, StatSkeleton } from './ui'
 
-const NAV = [
-  { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/invoices', label: 'Invoices', icon: FileText, end: false },
-  { to: '/insights', label: 'Insights', icon: ChartColumn, end: false },
-  { to: '/clients', label: 'Clients', icon: Users, end: false },
-  { to: '/settings', label: 'Settings', icon: Settings, end: false },
-]
+const DASHBOARD = { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true }
+const INVOICES = { to: '/invoices', label: 'Invoices', icon: FileText, end: false }
+const QUOTES = { to: '/quotes', label: 'Quotes', icon: ScrollText, end: false }
+const CLIENTS = { to: '/clients', label: 'Clients', icon: Users, end: false }
+const INSIGHTS = { to: '/insights', label: 'Insights', icon: ChartColumn, end: false }
+const SETTINGS = { to: '/settings', label: 'Settings', icon: Settings, end: false }
+
+const SIDEBAR = [DASHBOARD, INVOICES, QUOTES, CLIENTS, INSIGHTS, SETTINGS]
+/** Phones fit five tabs; the rest is behind the fifth, "More" (pages/More.tsx). */
+const TABS = [DASHBOARD, INVOICES, CLIENTS, INSIGHTS, { to: '/more', label: 'More', icon: Ellipsis, end: false }]
+const UNDER_MORE = ['/more', '/quotes', '/recurring', '/settings']
 
 export function Logo({ className }: { className?: string }) {
   return (
@@ -68,6 +72,8 @@ export function AppLayout({ signedOutHome }: { signedOutHome?: ReactNode }) {
 
 /** Sidebar on desktop, top bar + bottom tabs on phones. Without `email` (still loading) the account area is a placeholder. */
 function Shell({ email, onSignOut, children }: { email?: string; onSignOut?: () => void; children: ReactNode }) {
+  const { pathname } = useLocation()
+  const underMore = UNDER_MORE.some((p) => pathname.startsWith(p))
   return (
     <div className="min-h-dvh bg-zinc-50 print:bg-white">
       {email && <GlobalShortcuts />}
@@ -80,7 +86,7 @@ function Shell({ email, onSignOut, children }: { email?: string; onSignOut?: () 
           <Plus className="size-4" /> New invoice
         </Link>
         <nav className="mt-6 flex flex-1 flex-col gap-1">
-          {NAV.map(({ to, label, icon: Icon, end }) => (
+          {SIDEBAR.map(({ to, label, icon: Icon, end }) => (
             <NavLink
               key={to}
               to={to}
@@ -142,7 +148,7 @@ function Shell({ email, onSignOut, children }: { email?: string; onSignOut?: () 
 
       {/* Mobile bottom tabs */}
       <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-zinc-200 bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden print:hidden">
-        {NAV.map(({ to, label, icon: Icon, end }) => (
+        {TABS.map(({ to, label, icon: Icon, end }) => (
           <NavLink
             key={to}
             to={to}
@@ -150,7 +156,7 @@ function Shell({ email, onSignOut, children }: { email?: string; onSignOut?: () 
             className={({ isActive }) =>
               cx(
                 'flex flex-col items-center gap-1 py-2.5 text-[11px] font-medium',
-                isActive ? 'text-indigo-600' : 'text-zinc-500',
+                isActive || (to === '/more' && underMore) ? 'text-indigo-600' : 'text-zinc-500',
               )
             }
           >

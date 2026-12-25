@@ -49,9 +49,9 @@ export function DataSection() {
       <div>
         <p className="text-sm font-medium text-zinc-700">Full backup</p>
         <p className="mt-1 text-xs text-zinc-500">
-          Everything in one JSON file: business details, clients, invoices with line items and payments, and recurring
-          schedules. Restoring adds to this account and never overwrites: invoices whose number already exists are skipped, and
-          recurring schedules come back paused.
+          Everything in one JSON file: business details, clients, invoices with line items and payments, quotes, and recurring
+          schedules. Restoring adds to this account and never overwrites: invoices and quotes whose number already exists are
+          skipped, and recurring schedules come back paused.
         </p>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <Button
@@ -168,6 +168,7 @@ export function DataSection() {
             <ul className="list-disc space-y-0.5 pl-5">
               <li>{plural(pendingBackup.clients.length, 'client')}</li>
               <li>{plural(pendingBackup.invoices.length, 'invoice')}</li>
+              <li>{plural(pendingBackup.quotes?.length ?? 0, 'quote')}</li>
               <li>{plural(pendingBackup.recurring.length, 'recurring schedule')} (added paused)</li>
             </ul>
             <p className="text-xs text-zinc-500">
@@ -202,6 +203,7 @@ export function DataSection() {
                 {plural(result.clientsAdded, 'client')} added
                 {result.clientsMatched > 0 && `, ${result.clientsMatched} matched to clients you already had`}
               </li>
+              <li>{plural(result.quotesAdded, 'quote')} added</li>
               <li>{plural(result.recurringAdded, 'recurring schedule')} added (paused: turn them on in Recurring)</li>
               {result.profileRestored && <li>Business details filled in</li>}
             </ul>

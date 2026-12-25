@@ -1,7 +1,7 @@
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { formatDate, formatMoney } from '../lib/format'
 import { computeTotals, lineAmount, round2, splitDescription } from '../lib/totals'
-import { paymentQr, POWERED_BY, selectedPaymentLogos } from '../lib/branding'
+import { DOC_TITLES, paymentQr, POWERED_BY, selectedPaymentLogos } from '../lib/branding'
 import { PAYMENT_LOGO_URLS } from '../lib/paymentLogoUrls'
 import { boldSegments } from '../lib/richtext'
 import type { BusinessProfile, DocData, DocMode } from '../lib/types'
@@ -78,10 +78,12 @@ export function InvoiceDocument({ data, profile, mode }: DocProps) {
   const totals = computeTotals(data.items, data.discount_type, data.discount_value, data.tax_rate)
   const money = (n: number) => formatMoney(n, data.currency)
   const receipt = mode === 'receipt'
-  const paid = data.status === 'paid'
+  // A quote asks for an answer, not money: no payment block, no stamp, and due_date is its last valid day.
+  const quote = mode === 'quote'
+  const paid = !quote && data.status === 'paid'
   // Part-paid: some payments recorded, not yet in full.
   const amountPaid = Number(data.amount_paid) || 0
-  const partPaid = !paid && !receipt && amountPaid > 0
+  const partPaid = !quote && !paid && !receipt && amountPaid > 0
   const owed = Math.max(round2(totals.total - amountPaid), 0)
   const contact = [profile.email, profile.phone, profile.website].filter(Boolean)
   const theme = invoiceTheme(profile)
@@ -99,7 +101,13 @@ export function InvoiceDocument({ data, profile, mode }: DocProps) {
   }))
   const qr = paymentQr(profile, data, owed)
 
-  const meta: [string, string][] = receipt
+  const meta: [string, string][] = quote
+    ? [
+        ['Quote no.', data.number || 'Auto'],
+        ['Date', formatDate(data.issue_date)],
+        ...(data.due_date ? ([['Valid until', formatDate(data.due_date)]] as [string, string][]) : []),
+      ]
+    : receipt
     ? [
         ['Invoice no.', data.number || 'Auto'],
         ['Invoice date', formatDate(data.issue_date)],
@@ -139,7 +147,7 @@ export function InvoiceDocument({ data, profile, mode }: DocProps) {
             className={cx('text-3xl tracking-tight', minimal ? 'font-light tracking-wide uppercase' : 'font-semibold')}
             style={{ color: bold ? theme.onAccent : theme.accentText }}
           >
-            {receipt ? 'Receipt' : 'Invoice'}
+            {DOC_TITLES[mode]}
           </p>
           <dl className="mt-3 grid grid-cols-[1fr_auto] gap-x-5 gap-y-0.5">
             {meta.map(([k, v]) => (
@@ -156,7 +164,7 @@ export function InvoiceDocument({ data, profile, mode }: DocProps) {
       <div className={cx('mt-10 flex items-end justify-between gap-10', theme.layout === 'classic' && 'border-t border-zinc-200 pt-6')}>
         <div className="min-w-0 flex-1">
           <p className="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase" style={labelStyle}>
-            {receipt ? 'Received from' : 'Bill to'}
+            {quote ? 'Prepared for' : receipt ? 'Received from' : 'Bill to'}
           </p>
           <p className="mt-1 text-sm font-semibold text-zinc-900">{data.client_name || 'Client name'}</p>
           {data.client_company && <p>{data.client_company}</p>}
@@ -169,10 +177,10 @@ export function InvoiceDocument({ data, profile, mode }: DocProps) {
           style={bold ? { background: theme.tint } : undefined}
         >
           <p className="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase" style={labelStyle}>
-            {receipt ? 'Amount paid' : 'Amount due'}
+            {quote ? 'Total' : receipt ? 'Amount paid' : 'Amount due'}
           </p>
           <p className="text-2xl font-semibold text-zinc-900" style={bold ? { color: theme.accentText } : undefined}>{money(receipt ? totals.total : paid ? 0 : partPaid ? owed : totals.total)}</p>
-          {!receipt && !paid && (
+          {!quote && !receipt && !paid && (
             <p className="text-xs text-zinc-500">{data.due_date ? `by ${formatDate(data.due_date)}` : 'on receipt'}</p>
           )}
         </div>
@@ -270,7 +278,7 @@ export function InvoiceDocument({ data, profile, mode }: DocProps) {
           {data.notes && <Block title="Notes" text={data.notes} labelColor={labelStyle?.color} />}
           {data.terms && <Block title="Terms" text={data.terms} labelColor={labelStyle?.color} />}
         </div>
-        {!receipt && !paid && (profile.payment_details || paymentLogos.length > 0 || qr) && (
+        {!quote && !receipt && !paid && (profile.payment_details || paymentLogos.length > 0 || qr) && (
           <div className="w-72 shrink-0">
             <Block title="Payment instructions" text={profile.payment_details} logos={paymentLogos} labelColor={labelStyle?.color}>
               {/* The bank's QR is the same every time, so the amount and reference are printed beside it. */}

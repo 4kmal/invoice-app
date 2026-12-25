@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import { Document, Image, Link, Page, StyleSheet, Text, View } from '@react-pdf/renderer'
 import { formatDate, formatMoneyPdf } from '../lib/format'
 import { computeTotals, lineAmount, round2, splitDescription } from '../lib/totals'
-import { paymentQr, POWERED_BY, selectedPaymentLogos, type PaymentLogoKey } from '../lib/branding'
+import { DOC_TITLES, paymentQr, POWERED_BY, selectedPaymentLogos, type PaymentLogoKey } from '../lib/branding'
 import { boldSegments } from '../lib/richtext'
 import type { BusinessProfile, DocData, DocMode } from '../lib/types'
 import { invoiceTheme } from '../lib/invoiceTheme'
@@ -146,9 +146,10 @@ export function InvoicePdfDocument({
   const totals = computeTotals(data.items, data.discount_type, data.discount_value, data.tax_rate)
   const money = (n: number) => formatMoneyPdf(n, data.currency)
   const receipt = mode === 'receipt'
-  const paid = data.status === 'paid'
+  const quote = mode === 'quote'
+  const paid = !quote && data.status === 'paid'
   const amountPaid = Number(data.amount_paid) || 0
-  const partPaid = !paid && !receipt && amountPaid > 0
+  const partPaid = !quote && !paid && !receipt && amountPaid > 0
   const owed = Math.max(round2(totals.total - amountPaid), 0)
   const contact = [profile.email, profile.phone, profile.website].filter(Boolean).join('  ·  ')
   const paymentLogos = selectedPaymentLogos(profile.payment_logos).map((l) => ({
@@ -156,7 +157,7 @@ export function InvoicePdfDocument({
     square: l.shape === 'square',
   }))
   const qr = paymentQr(profile, data, owed)
-  const docTitle = `${receipt ? 'Receipt' : 'Invoice'} ${data.number}`
+  const docTitle = `${DOC_TITLES[mode]} ${data.number}`
   const theme = invoiceTheme(profile)
   const bold = theme.layout === 'bold'
   const minimal = theme.layout === 'minimal'
@@ -164,7 +165,13 @@ export function InvoicePdfDocument({
   const onBand = bold ? { color: theme.onAccent } : {}
   const onBandSoft = bold ? { color: theme.onAccent, opacity: 0.8 } : {}
 
-  const meta: [string, string][] = receipt
+  const meta: [string, string][] = quote
+    ? [
+        ['Quote no.', data.number],
+        ['Date', formatDate(data.issue_date)],
+        ...(data.due_date ? ([['Valid until', formatDate(data.due_date)]] as [string, string][]) : []),
+      ]
+    : receipt
     ? [
         ['Invoice no.', data.number],
         ['Invoice date', formatDate(data.issue_date)],
@@ -200,7 +207,7 @@ export function InvoicePdfDocument({
                 minimal ? { fontFamily: 'Helvetica', letterSpacing: 2, textTransform: 'uppercase', fontSize: 20 } : {},
               ]}
             >
-              {receipt ? 'Receipt' : 'Invoice'}
+              {DOC_TITLES[mode]}
             </Text>
             <View style={{ marginTop: 8 }}>
               {meta.map(([k, v]) => (
@@ -215,7 +222,7 @@ export function InvoicePdfDocument({
 
         <View style={[s.parties, theme.layout === 'classic' ? {} : { borderTopWidth: 0, paddingTop: 0 }]}>
           <View style={{ flex: 1, paddingRight: 24 }}>
-            <Text style={[s.label, labelColor]}>{receipt ? 'Received from' : 'Bill to'}</Text>
+            <Text style={[s.label, labelColor]}>{quote ? 'Prepared for' : receipt ? 'Received from' : 'Bill to'}</Text>
             <Text style={[s.bold, { fontSize: 10.5, color: C.ink, marginTop: 3 }]}>{data.client_name || 'Client'}</Text>
             {data.client_company ? <Text>{data.client_company}</Text> : null}
             {data.client_address ? <Text style={s.muted}>{data.client_address}</Text> : null}
@@ -229,9 +236,9 @@ export function InvoicePdfDocument({
               minimal ? { backgroundColor: 'transparent', paddingHorizontal: 0 } : {},
             ]}
           >
-            <Text style={[s.label, labelColor]}>{receipt ? 'Amount paid' : 'Amount due'}</Text>
+            <Text style={[s.label, labelColor]}>{quote ? 'Total' : receipt ? 'Amount paid' : 'Amount due'}</Text>
             <Text style={[s.dueAmount, bold ? { color: theme.accentText } : {}]}>{money(receipt ? totals.total : paid ? 0 : partPaid ? owed : totals.total)}</Text>
-            {!receipt && !paid ? (
+            {!quote && !receipt && !paid ? (
               <Text style={[s.muted, { fontSize: 8 }]}>
                 {data.due_date ? `by ${formatDate(data.due_date)}` : 'on receipt'}
               </Text>
@@ -311,7 +318,7 @@ export function InvoicePdfDocument({
             {data.notes ? <PdfBlock title="Notes" body={data.notes} labelColor={labelColor.color} /> : null}
             {data.terms ? <PdfBlock title="Terms" body={data.terms} labelColor={labelColor.color} /> : null}
           </View>
-          {!receipt && !paid && (profile.payment_details || paymentLogos.length > 0 || qr) ? (
+          {!quote && !receipt && !paid && (profile.payment_details || paymentLogos.length > 0 || qr) ? (
             <View style={s.blocksRight}>
               <PdfBlock title="Payment instructions" body={profile.payment_details ?? ''} logos={paymentLogos} labelColor={labelColor.color}>
                 {qr ? (

@@ -9,7 +9,7 @@ import {
   type TextareaHTMLAttributes,
 } from 'react'
 import { Bold, Eye, EyeOff, Loader2, MoreHorizontal, X } from 'lucide-react'
-import type { DisplayStatus } from '../lib/types'
+import type { DisplayStatus, QuoteDisplayStatus } from '../lib/types'
 import { toggleBold } from '../lib/richtext'
 
 export function cx(...classes: (string | false | null | undefined)[]): string {
@@ -657,22 +657,32 @@ export function EmptyState({
   )
 }
 
-const STATUS_STYLES: Record<DisplayStatus, string> = {
+const STATUS_STYLES: Record<DisplayStatus | QuoteDisplayStatus, string> = {
   draft: 'bg-zinc-100 text-zinc-700 ring-zinc-500/20',
   unpaid: 'bg-amber-50 text-amber-800 ring-amber-600/20',
   overdue: 'bg-red-50 text-red-700 ring-red-600/20',
   partial: 'bg-sky-50 text-sky-800 ring-sky-600/20',
   paid: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20',
+  sent: 'bg-amber-50 text-amber-800 ring-amber-600/20',
+  expired: 'bg-zinc-100 text-zinc-600 ring-zinc-500/20',
+  accepted: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20',
+  declined: 'bg-red-50 text-red-700 ring-red-600/20',
+  invoiced: 'bg-indigo-50 text-indigo-700 ring-indigo-600/20',
 }
-const STATUS_LABELS: Record<DisplayStatus, string> = {
+const STATUS_LABELS: Record<DisplayStatus | QuoteDisplayStatus, string> = {
   draft: 'Draft',
   unpaid: 'Unpaid',
   overdue: 'Overdue',
   partial: 'Part-paid',
   paid: 'Paid',
+  sent: 'Sent',
+  expired: 'Expired',
+  accepted: 'Accepted',
+  declined: 'Declined',
+  invoiced: 'Invoiced',
 }
 
-export function StatusBadge({ status, className }: { status: DisplayStatus; className?: string }) {
+export function StatusBadge({ status, className }: { status: DisplayStatus | QuoteDisplayStatus; className?: string }) {
   return (
     <span
       className={cx(

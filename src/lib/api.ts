@@ -120,7 +120,7 @@ export async function deleteClient(id: string): Promise<void> {
 // ---------------------------------------------------------------------------
 
 const SUMMARY_COLUMNS =
-  'id, number, status, issue_date, due_date, currency, total, client_id, client_name, client_company, paid_at, created_at, recurring_id, amount_paid, share_token, client_email'
+  'id, number, status, issue_date, due_date, currency, total, client_id, client_name, client_company, paid_at, created_at, recurring_id, amount_paid, share_token, client_email, payments(amount, paid_on)'
 
 // The invoice list can start loading as soon as we know who is signed in, alongside the profile
 // (ProfileProvider), instead of after it. The first listInvoices() call within 10 s takes that result.

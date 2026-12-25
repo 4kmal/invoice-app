@@ -10,7 +10,26 @@ type Inv = Pick<
   InvoiceSummary,
   'id' | 'number' | 'status' | 'issue_date' | 'due_date' | 'paid_at' | 'currency' | 'total' | 'client_id' | 'client_name' | 'client_company'
 > &
-  Partial<Pick<InvoiceSummary, 'amount_paid'>>
+  Partial<Pick<InvoiceSummary, 'amount_paid' | 'payments'>>
+
+/**
+ * Money received on an invoice, on the days it arrived. Deposits count when they land, not when the
+ * invoice is finally settled. A paid invoice without payment rows (restored from an old backup) counts
+ * once, in full, on its payment date.
+ */
+export function receipts(inv: Pick<Inv, 'status' | 'total' | 'paid_at' | 'issue_date' | 'payments'>): { amount: number; paid_on: string }[] {
+  if (inv.payments?.length) return inv.payments.map((p) => ({ amount: Number(p.amount), paid_on: p.paid_on }))
+  return inv.status === 'paid' ? [{ amount: Number(inv.total), paid_on: inv.paid_at ?? inv.issue_date }] : []
+}
+
+/** Payments received between two dates (inclusive), each with its invoice's currency. */
+export function receiptsBetween(invoices: Inv[], from: string, to: string): { currency: string; total: number }[] {
+  return invoices.flatMap((i) =>
+    receipts(i)
+      .filter((r) => r.paid_on >= from && r.paid_on <= to)
+      .map((r) => ({ currency: i.currency, total: r.amount })),
+  )
+}
 
 // ---------------------------------------------------------------------------
 // Months
@@ -49,7 +68,7 @@ export interface MonthPoint {
   month: string // YYYY-MM
   label: string // "Nov" (or "Nov 2026" when the range spans years)
   invoiced: number // non-draft invoices by issue date
-  received: number // paid invoices by payment date
+  received: number // payments by the date they arrived
 }
 
 export function monthlySeries(invoices: Inv[], today: string, months: number, currency: string): MonthPoint[] {
@@ -61,9 +80,9 @@ export function monthlySeries(invoices: Inv[], today: string, months: number, cu
       const row = rows.get(monthKey(inv.issue_date))
       if (row) row.invoiced += Number(inv.total)
     }
-    if (inv.status === 'paid' && inv.paid_at) {
-      const row = rows.get(monthKey(inv.paid_at))
-      if (row) row.received += Number(inv.total)
+    for (const r of receipts(inv)) {
+      const row = rows.get(monthKey(r.paid_on))
+      if (row) row.received += r.amount
     }
   }
   const spansYears = keys[0].slice(0, 4) !== keys[keys.length - 1].slice(0, 4)
@@ -93,11 +112,12 @@ export interface ClientShare {
 export function clientShares(invoices: Inv[], from: string, to: string, currency: string) {
   const map = new Map<string, ClientShare>()
   for (const inv of invoices) {
-    if (inv.currency !== currency || inv.status !== 'paid' || !inv.paid_at) continue
-    if (inv.paid_at < from || inv.paid_at > to) continue
+    if (inv.currency !== currency) continue
+    const received = receipts(inv).filter((r) => r.paid_on >= from && r.paid_on <= to)
+    if (!received.length) continue
     const key = clientKey(inv)
     const row = map.get(key) ?? { key, name: inv.client_name || 'No client', company: inv.client_company, amount: 0, share: 0, count: 0 }
-    row.amount += Number(inv.total)
+    row.amount += received.reduce((s, r) => s + r.amount, 0)
     row.count++
     map.set(key, row)
   }
@@ -266,11 +286,7 @@ export function cashForecast(
 // ---------------------------------------------------------------------------
 
 function receivedBetween(invoices: Inv[], from: string, to: string, currency: string): number {
-  let sum = 0
-  for (const i of invoices) {
-    if (i.currency === currency && i.status === 'paid' && i.paid_at && i.paid_at >= from && i.paid_at <= to) sum += Number(i.total)
-  }
-  return round2(sum)
+  return round2(receiptsBetween(invoices, from, to).reduce((s, r) => (r.currency === currency ? s + r.total : s), 0))
 }
 
 function invoicedBetween(invoices: Inv[], from: string, to: string, currency: string): number {
@@ -350,7 +366,7 @@ export function clientHealth(clients: Pick<Client, 'id'>[], invoices: Inv[], tod
     const lastInvoiced = sent.reduce<string | null>((m, i) => (i.issue_date <= today && (!m || i.issue_date > m) ? i.issue_date : m), null)
     const b = behaviour.get(c.id)
     out.set(c.id, {
-      lifetimeReceived: round2(inCur.filter((i) => i.status === 'paid').reduce((s, i) => s + Number(i.total), 0)),
+      lifetimeReceived: round2(inCur.reduce((s, i) => s + receipts(i).reduce((a, r) => a + r.amount, 0), 0)),
       outstanding: round2(inCur.filter((i) => i.status === 'unpaid').reduce((s, i) => s + balanceDue(i), 0)),
       invoiceCount: sent.length,
       lastInvoiced,

@@ -4,7 +4,7 @@ import {
 } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { listInvoices } from '../lib/api'
-import { goalProgress, taxReserve } from '../lib/analytics'
+import { goalProgress, receiptsBetween, taxReserve } from '../lib/analytics'
 import { displayStatus, formatMoney, formatMoneyWhole, parseISODate, sumByCurrency, sumOwedByCurrency, todayISO } from '../lib/format'
 import { VIZ } from '../lib/viz'
 import type { BusinessProfile, InvoiceSummary } from '../lib/types'
@@ -36,8 +36,9 @@ export default function Dashboard() {
   const yearStart = `${today.slice(0, 4)}-01-01`
   const unpaid = all.filter((i) => i.status === 'unpaid')
   const overdue = unpaid.filter((i) => displayStatus(i) === 'overdue')
-  const paidMonth = all.filter((i) => i.status === 'paid' && (i.paid_at ?? i.issue_date) >= monthStart)
-  const paidYear = all.filter((i) => i.status === 'paid' && (i.paid_at ?? i.issue_date) >= yearStart)
+  // Every payment, deposits included, on the day it arrived.
+  const paidMonth = receiptsBetween(all, monthStart, today)
+  const paidYear = receiptsBetween(all, yearStart, today)
   const drafts = all.filter((i) => i.status === 'draft')
 
   return (

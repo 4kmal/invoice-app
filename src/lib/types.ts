@@ -152,7 +152,10 @@ export type InvoiceSummary = Pick<
   | 'amount_paid'
   | 'share_token'
   | 'client_email'
->
+> & {
+  /** Payments received so far (deposits, instalments or one full payment). */
+  payments: Pick<Payment, 'amount' | 'paid_on'>[]
+}
 
 /** Fields sent to the save_invoice RPC. Blank `number` = auto-assign. */
 export type InvoiceDraft = Pick<

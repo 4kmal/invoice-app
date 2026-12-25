@@ -8,12 +8,16 @@ import {
   ChevronDown,
   FileText,
   Link2,
+  Mail,
   Printer,
+  QrCode,
   Receipt,
   Repeat,
+  ScrollText,
   Send,
   ShieldCheck,
   Users,
+  Wallet,
 } from 'lucide-react'
 import { Logo, ThemeToggle } from '../components/AppLayout'
 import { InvoiceDocument, PaperPreview } from '../components/InvoiceDocument'
@@ -26,19 +30,23 @@ import type { DocMode } from '../lib/types'
 const SIGNUP = '/login?mode=signup'
 
 const FEATURES = [
+  { icon: ScrollText, title: 'Quotes clients accept online', text: 'Send a price. Your client accepts on their phone, and it becomes an invoice.' },
   { icon: FileText, title: 'Invoices in a minute', text: 'Line items, tax, discounts and any currency, numbered for you (INV-0001…).' },
   { icon: Receipt, title: 'Receipts in one click', text: 'Mark an invoice paid and it becomes a receipt with a PAID stamp.' },
   { icon: Printer, title: 'Crisp PDFs', text: 'Download a sharp A4 PDF or print it, straight from your browser.' },
+  { icon: Mail, title: 'Send from the app', text: 'Email invoices, receipts and reminders, or send them on WhatsApp.' },
   { icon: Link2, title: 'Share links', text: 'Send a private link. Your client views and downloads it, no sign-up needed.' },
-  { icon: Repeat, title: 'Recurring invoices', text: 'Monthly retainers go out on schedule, with the month filled in.' },
+  { icon: QrCode, title: 'Pay by QR', text: 'Show your DuitNow QR on the invoice. Clients tap “I’ve paid” and you get told.' },
+  { icon: Repeat, title: 'Recurring invoices', text: 'Monthly retainers are created and emailed on schedule, with the month filled in.' },
   { icon: BellRing, title: 'Reminders & alerts', text: 'Polite payment reminders to clients, and Telegram alerts for you.' },
+  { icon: Wallet, title: 'Expenses & profit', text: 'Snap receipts, sort costs by category and see what you really earn.' },
   { icon: ChartColumn, title: 'Insights', text: 'Income by client, who pays late, unpaid by age and a 90-day forecast.' },
   { icon: Users, title: 'Clients that add up', text: 'Lifetime value, payment habits and badges like Top client or Pays late.' },
 ]
 
 const STEPS = [
   { icon: FileText, title: 'Create', text: 'Pick a client, add your work. Your logo, tax and bank details are filled in.' },
-  { icon: Send, title: 'Send', text: 'Share a link or the PDF. Reminders follow up if it slips past the due date.' },
+  { icon: Send, title: 'Send', text: 'Email it from the app, or send the link on WhatsApp. Reminders follow up if it slips past the due date.' },
   { icon: Receipt, title: 'Get paid', text: 'Record the payment and send a receipt. Your dashboard updates itself.' },
 ]
 
@@ -46,7 +54,7 @@ const FAQ = [
   { q: 'Is it free?', a: 'Yes. Create an account with your email and start invoicing. No card needed.' },
   {
     q: 'Do my clients need an account?',
-    a: 'No. They open the share link you send them to view, print or download the invoice. Or just email them the PDF.',
+    a: 'No. They open the link you email or message them to view, print or download the invoice, or to accept a quote.',
   },
   {
     q: 'Which currencies and taxes does it support?',
@@ -59,7 +67,7 @@ const FAQ = [
   { q: 'Does it work on my phone?', a: 'Yes. It works on phone, tablet and desktop, in light or dark mode.' },
   {
     q: 'Who can see my data?',
-    a: 'Only you. Every account is sealed off at the database level (Postgres row-level security). A client sees only the invoice you share with them.',
+    a: 'Only you. Every account is sealed off at the database level (Postgres row-level security). A client sees only the invoice or quote you share with them.',
   },
 ]
 
@@ -89,7 +97,7 @@ export default function Landing() {
 
         <section id="features" aria-labelledby="features-title" className="border-t border-zinc-200 bg-surface py-20">
           <div className="mx-auto max-w-6xl px-4 sm:px-6">
-            <SectionTitle id="features-title" kicker="Everything in one place" title="From first invoice to final receipt" />
+            <SectionTitle id="features-title" kicker="Everything in one place" title="From first quote to final receipt" />
             <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {FEATURES.map(({ icon: Icon, title, text }) => (
                 <div key={title} className="rounded-xl p-5 ring-1 ring-zinc-200">
@@ -131,7 +139,7 @@ export default function Landing() {
                 Made for how you get paid
               </h2>
               <p className="mt-3 text-zinc-500">
-                Show your bank, DuitNow or e-wallet right on the invoice, charge SST (or VAT, GST, anything you name), and bill
+                Show your bank, DuitNow QR or e-wallet right on the invoice, charge SST (or VAT, GST, anything you name), and bill
                 in ringgit or any other currency.
               </p>
             </div>
@@ -159,7 +167,7 @@ export default function Landing() {
             </h2>
             <p className="mt-3 text-zinc-500">
               Every account is sealed off at the database level, so only you ever see your clients, invoices and income. A
-              client sees only the invoice you choose to share.
+              client sees only the invoice or quote you choose to share.
             </p>
           </div>
         </section>
@@ -234,13 +242,13 @@ function Hero() {
       <div className="relative mx-auto grid max-w-6xl items-center gap-12 px-4 pt-14 pb-20 sm:px-6 lg:grid-cols-2 lg:pt-20">
         <div>
           <p className="inline-flex items-center gap-2 rounded-full bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-700">
-            Invoices & receipts for freelancers
+            Quotes, invoices & receipts for freelancers
           </p>
           <h1 id="hero-title" className="mt-5 text-4xl font-semibold tracking-tight text-zinc-900 sm:text-5xl">
             Get paid for your work, without the paperwork.
           </h1>
           <p className="mt-5 max-w-lg text-lg text-zinc-500">
-            Make a professional invoice in a minute, share it with a link, and turn it into a receipt when the money lands.
+            Make a professional invoice in a minute, send it by email or WhatsApp, and turn it into a receipt when the money lands.
             Reminders and recurring invoices do the chasing for you.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">

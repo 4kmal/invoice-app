@@ -4,7 +4,7 @@ import { ArrowLeft } from 'lucide-react'
 import { Logo } from '../components/AppLayout'
 
 const CONTACT = 'iamaleep@gmail.com'
-const UPDATED = '22 December 2026'
+const UPDATED = '26 December 2026'
 
 function LegalPage({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -26,43 +26,54 @@ export function Privacy() {
   return (
     <LegalPage title="Privacy Policy">
       <p>
-        Invoice App helps freelancers create invoices and receipts. This page explains what we collect, why, and who
+        Invoice App helps freelancers create quotes, invoices and receipts. This page explains what we collect, why, and who
         processes it for us.
       </p>
       <section className="space-y-2">
         <h2>What we collect</h2>
         <ul>
           <li>Your account: email address, a hashed password, and, if you sign in with Google, your name, email and profile picture from Google.</li>
-          <li>What you enter: business details, clients, invoices, payments and settings.</li>
+          <li>What you enter: business details, clients, quotes, invoices, payments, expenses and settings.</li>
+          <li>Files you add: your logo, payment QR code, and photos or PDFs of expense receipts.</li>
+          <li>Emails sent to your clients from the app: the address, what it was about, and whether it was sent.</li>
+          <li>
+            What your clients enter on a link you shared: a payment reference when they tell you they’ve paid, and their name
+            and message when they accept or decline a quote. We pass it on to you.
+          </li>
           <li>Basic technical logs (such as IP address and browser) kept by our hosting providers for security.</li>
         </ul>
       </section>
       <section className="space-y-2">
         <h2>How we use it</h2>
         <p>
-          Only to run the app: signing you in, storing and showing your invoices, sending the emails and alerts you
-          turn on, and keeping the service secure. We don’t sell your data or use it for advertising.
+          Only to run the app: signing you in, storing and showing your records, sending the emails you send or schedule
+          and the alerts you turn on, and keeping the service secure. We don’t sell your data or use it for advertising.
         </p>
       </section>
       <section className="space-y-2">
         <h2>Who processes it</h2>
         <ul>
-          <li>Supabase stores the database. Each account can only read its own data.</li>
-          <li>Cloudflare hosts the app and handles sign-in.</li>
+          <li>Supabase stores the database and your receipt files. Each account can only read its own.</li>
+          <li>Cloudflare hosts the app, handles sign-in and prepares the emails.</li>
           <li>Google, if you choose to sign in with Google.</li>
-          <li>Resend sends account emails and the payment reminders you enable; Telegram delivers alerts if you connect it.</li>
+          <li>
+            Resend delivers account emails, and the quotes, invoices, receipts and reminders you email to clients. It gets
+            the client’s name and email address and the text of the email.
+          </li>
+          <li>Telegram delivers your alerts if you connect it. WhatsApp opens only when you choose to send a message with it.</li>
         </ul>
       </section>
       <section className="space-y-2">
-        <h2>Sharing invoices</h2>
+        <h2>Sharing invoices and quotes</h2>
         <p>
-          A share link shows that one invoice to anyone who has the link. Turn the link off at any time from the invoice.
+          A share link shows that one invoice or quote to anyone who has the link. Reset the link at any time and the old
+          one stops working. Expenses and receipt files are never on a share link.
         </p>
       </section>
       <section className="space-y-2">
         <h2>Your choices</h2>
         <p>
-          You can export your data from Settings at any time. To delete your account and all its data, email{' '}
+          You can export your data from Settings at any time, and open or save each receipt file from Expenses. To delete your account and all its data, email{' '}
           <a href={`mailto:${CONTACT}`} className="text-indigo-600 underline underline-offset-2">{CONTACT}</a>.
         </p>
       </section>

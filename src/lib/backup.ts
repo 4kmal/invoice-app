@@ -178,10 +178,14 @@ export async function importBackup(
 
   // Invoices
   const invoiceMap = new Map<string, string>() // for the quotes they were made from
-  const taken = new Set((await listInvoices()).map((i) => i.number.toLowerCase()))
+  const here = await listInvoices()
+  const taken = new Set(here.map((i) => i.number.toLowerCase()))
   for (const inv of backup.invoices) {
     tick()
     if (taken.has(inv.number.toLowerCase())) {
+      // The same invoice, not just the same number: its quote stays linked to it.
+      const same = here.find((i) => i.number === inv.number && i.issue_date === inv.issue_date && Number(i.total) === Number(inv.total))
+      if (same) invoiceMap.set(inv.id, same.id)
       result.skipped.push(`Invoice ${inv.number}: that number is already used.`)
       continue
     }
@@ -252,11 +256,11 @@ export async function importBackup(
   }
 
   // Expenses. They have no number, so ones already here are recognised by their details.
-  const here = new Set(expenses.length ? (await listExpenses()).map(expenseKey) : [])
+  const spent = new Set(expenses.length ? (await listExpenses()).map(expenseKey) : [])
   for (const e of expenses) {
     tick()
     const label = `Expense ${e.spent_on} ${e.vendor ?? e.category}`
-    if (here.has(expenseKey(e))) {
+    if (spent.has(expenseKey(e))) {
       result.skipped.push(`${label}: already here.`)
       continue
     }

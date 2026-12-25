@@ -11,6 +11,7 @@ import {
 } from '../lib/analytics'
 import { formatDate, formatMoney, formatMoneyCompact, formatMoneyWhole, todayISO } from '../lib/format'
 import { useAsync } from '../lib/useAsync'
+import { useMediaQuery } from '../lib/useMediaQuery'
 import { VIZ } from '../lib/viz'
 import type { BusinessProfile, Expense, InvoiceSummary, RecurringTemplate } from '../lib/types'
 import { projectedRuns } from '../lib/recurring'
@@ -222,6 +223,7 @@ function IncomeCard({
   withExpenses: boolean
 }) {
   const [asTable, setAsTable] = useState(false)
+  const wide = useMediaQuery('(min-width: 640px)') // phones: less air between bars, so they stay readable
   const keys = (['received', 'invoiced', 'expenses'] as const).filter((k) => k !== 'expenses' || withExpenses)
   const max = Math.max(goal ?? 0, ...series.flatMap((p) => keys.map((k) => p[k])))
   const axis = (n: number) => (max >= 10_000 ? formatMoneyCompact(n, currency) : formatMoneyWhole(n, currency))
@@ -277,7 +279,7 @@ function IncomeCard({
       ) : (
         <div className="relative h-72">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={series} margin={{ top: 16, right: 8, bottom: 0, left: 0 }} barGap={2} barCategoryGap="24%">
+            <BarChart data={series} margin={{ top: 16, right: 8, bottom: 0, left: 0 }} barGap={wide ? 2 : 1} barCategoryGap={wide ? '24%' : '14%'}>
               <CartesianGrid vertical={false} stroke={VIZ.grid} />
               <XAxis
                 dataKey="label"

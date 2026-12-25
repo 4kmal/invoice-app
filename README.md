@@ -1,31 +1,36 @@
 # Invoice App
 
-Invoices and receipts for freelance work. Create an invoice, send it as a PDF, record the payment, and send a receipt.
+Quotes, invoices and receipts for freelance work. Quote a price, send the invoice, record the payment, and send a receipt.
 
+- **Quotes:** clients accept (with their name) or decline on a link; an accepted quote becomes an invoice in one click
+- **Send from the app:** email invoices, receipts, reminders and quotes to the client, or send them on WhatsApp
 - **Invoices:** line items, tax (VAT / SST / GST…), % or fixed discounts, any currency, automatic numbering (`INV-0001`…)
 - **Receipts:** mark an invoice paid (date, method, reference) and switch it to a receipt with a PAID stamp
 - **Partial payments:** record deposits and instalments; invoices show *Part-paid* and a balance due (on the PDF and share link too)
+- **Payment QR:** upload your DuitNow (or any) QR; it shows on unpaid invoices with the amount and reference beside it
+- **"I've paid":** a client can say so on the share link. You get told; nothing is marked paid until you record it
+- **Expenses:** what you spend, by category, with a photo or PDF of the receipt
 - **PDF:** **Download PDF** builds a crisp vector A4 file in the browser; **Print** gives a print-ready page (or *Save as PDF*)
 - **Clients:** address book with lifetime value, last invoiced, payment habit and *Top client / Pays late / Dormant* badges
-- **Dashboard:** outstanding, overdue, paid this month / this year, monthly goal progress and tax set-aside
-- **Insights:** income invoiced vs received, income by client (dependency warning), who pays late, unpaid by age,
+- **Dashboard:** outstanding, overdue, paid this month / this year, monthly goal progress and tax set-aside (on income minus expenses)
+- **Insights:** income invoiced vs received, expenses and profit, income by client (dependency warning), who pays late, unpaid by age,
   90-day cash-flow forecast, rate helper
 - **Recurring invoices:** "Make recurring" on any invoice; Supabase creates it every month on schedule (`pg_cron`),
-  with `{month}` / `{year}` placeholders
-- **Share links:** a private link your client opens to view and download the invoice (no sign-in)
+  with `{month}` / `{year}` placeholders, and can email it to the client
+- **Share links:** a private link your client opens to view and download the invoice or quote (no sign-in)
 - **Alerts & reminders:** Telegram alerts for you, automatic payment-reminder emails for clients (see below)
 - **Fast editing:** searchable client picker with per-client defaults (currency, tax, due days), line-item suggestions
   from past invoices, unsaved-changes protection (local autosave + restore), keyboard shortcuts (press `?`)
 - **Lists:** sortable columns, multi-select (mark sent / mark paid / export / delete), per-row quick actions, Undo on delete
 - **Invoice design:** accent colour and Classic / Bold / Minimal layouts for the page, PDF and share link
-- **Backup:** full JSON backup and restore (adds, never overwrites), clients CSV export/import
+- **Backup:** full JSON backup and restore (adds, never overwrites; receipt files are not in it), clients CSV export/import
 - **CSV export**, bold text (`**like this**`), payment logos (CIMB, Maybank, RHB, DuitNow, TNG eWallet)
 - **Your branding:** logo, business details and bank/payment info on every invoice
 - **Accounts:** Better Auth on the app's own domain: email + password (with email confirmation and reset) and "Continue with Google";
   every user only ever sees their own data (Postgres Row Level Security)
 - Responsive: works on phone, tablet and desktop
 
-**Stack:** Vite + React + TypeScript + Tailwind CSS · Recharts · Better Auth · Supabase (Postgres + pg_cron + Edge Functions) ·
+**Stack:** Vite + React + TypeScript + Tailwind CSS · Recharts · Better Auth · Supabase (Postgres + pg_cron + Edge Functions + Storage) ·
 `@react-pdf/renderer` · Cloudflare Workers (static assets + `worker/` for `/api/*`) · Hyperdrive
 
 ## Run locally
@@ -52,8 +57,19 @@ and the `save_invoice` function. It is safe to re-run. To set up a new project, 
 | `clients` | address book |
 | `invoices` | invoice header, status (`draft` / `unpaid` / `paid`), payment info, stored totals |
 | `invoice_items` | line items |
+| `payments` | money received; keeps the invoice's `amount_paid` and status right |
+| `quotes` | quotes with their items (JSON), the client's answer, and the invoice made from it |
+| `expenses` | money spent; `receipt_path` points at a file in Storage |
+| `recurring_invoices` | monthly templates |
+| `notification_settings` | alert and reminder choices |
+| `notification_outbox` | queue and log of every alert and client email |
 
-Free-tier friendly: logos are resized in the browser (≤ 200 KB) and text fields have length limits.
+Receipt files are in the private Storage bucket `invoice-receipts` (created by `schema.sql`): one folder per user id, 2 MB
+per file, 500 files per user. Deleting a user removes their rows, but not these files: delete the folder named after their id
+in **Supabase → Storage** too.
+
+Free-tier friendly: logos and QR codes are resized in the browser (≤ 200 KB), receipt photos are shrunk to a few hundred KB,
+and text fields have length limits.
 
 ## Sign-in (Better Auth)
 
@@ -71,7 +87,7 @@ creates the Hyperdrive connection and stores the Worker secrets):
 | Session pooler URI | Supabase → **Connect** → Session pooler, with the database password |
 | `GOOGLE_CLIENT_SECRET` | Google Cloud → project `invoice-app-518512` → Clients → **Invoice App (Better Auth)** |
 | `SUPABASE_JWT_SECRET` | Supabase → Settings → JWT Keys → **Legacy JWT Secret** |
-| `RESEND_API_KEY` | Resend (optional: without it, confirmation and reset emails are only logged) |
+| `RESEND_API_KEY` | Resend (optional: without it, account emails are only logged and the app can't email clients) |
 | `BETTER_AUTH_SECRET` | generated by the script |
 
 The Google client's redirect URIs are `https://invoice-app.iamaleep.workers.dev/api/auth/callback/google` and
@@ -89,6 +105,22 @@ own invoice-app data (same ids, their bcrypt passwords and Google links) and poi
 `.env` currently uses the legacy `anon` key. Supabase is retiring legacy keys, so replace `VITE_SUPABASE_PUBLISHABLE_KEY`
 with the project's publishable key (**Settings → API Keys**, starts with `sb_publishable_`), then redeploy.
 
+## Email
+
+The Worker sends all email through Resend, from the verified domain in `EMAIL_FROM` (`wrangler.jsonc`):
+
+- **Account emails** (confirm address, reset password): `worker/auth.ts`.
+- **Client emails** (invoice, receipt, reminder, quote): `worker/clientEmail.ts`. **Send** in the app calls `POST /api/email`;
+  automatic reminders and recurring invoices are queued in `notification_outbox` and sent by the Worker's own cron, every
+  5 minutes. The client sees "*Your business* via Invoice App", and replies go to your business email. Emails link to the
+  share page, where the client downloads the PDF; there are no attachments.
+- **Alerts to you** ("client says paid", quote answered) when Telegram isn't connected.
+
+Resend's free plan allows 100 emails a day and 3,000 a month. `EMAIL_DAILY_LIMIT` (80) and `EMAIL_DAILY_PER_USER` (30) in
+`wrangler.jsonc` keep room for account emails. Past the limit, **Send** says so and queued emails wait for the next day (UTC).
+
+With no `RESEND_API_KEY` (as in local dev), the app says email isn't set up and offers WhatsApp or your own mail app.
+
 ## Scheduled jobs and Edge Functions
 
 `schema.sql` schedules three `pg_cron` jobs (see them with `select * from cron.job`):
@@ -97,7 +129,7 @@ with the project's publishable key (**Settings → API Keys**, starts with `sb_p
 | --- | --- | --- |
 | `invoice-app-recurring` | hourly at :05 | creates due recurring invoices |
 | `invoice-app-due-alerts` | hourly at :10 | queues overdue alerts and client reminders |
-| `invoice-app-notify` | every 5 min | calls `notify-dispatch` when something is queued |
+| `invoice-app-notify` | every 5 min | calls `notify-dispatch` when a Telegram alert is queued |
 
 Edge Functions live in `supabase/functions` (`telegram-webhook` must have **JWT verification off**, see `supabase/config.toml`):
 
@@ -112,11 +144,13 @@ npx supabase functions deploy telegram-webhook --project-ref pojgvkyzeyqpmsbimgc
 2. Supabase → **Edge Functions → Secrets** → add `TELEGRAM_BOT_TOKEN`.
 3. In the app: **Settings → Notifications → Connect Telegram**, press **Start** in the bot, then **Send test**.
 
-### Turning on client payment reminders (one-time)
+### Updating a project from before emails were sent by the Worker
 
-1. Create a free [Resend](https://resend.com) account and verify your sending domain (e.g. `exepert.com`; it adds a few DNS records).
-2. Supabase → **Edge Functions → Secrets** → add `RESEND_API_KEY` (optional: `EMAIL_FROM`, default `Invoices <invoices@exepert.com>`).
-3. In the app: **Settings → Notifications → Send reminders automatically**.
+Deploy in this order. The old `notify-dispatch` would pick up queued client emails and mark them "skipped".
+
+1. `npx supabase functions deploy notify-dispatch --project-ref pojgvkyzeyqpmsbimgcv`
+2. Run `supabase/schema.sql` in the SQL Editor.
+3. `npm run deploy`
 
 ## Deploy to Cloudflare
 

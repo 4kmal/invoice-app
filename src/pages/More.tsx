@@ -1,9 +1,10 @@
 import { Link } from 'react-router'
-import { ChevronRight, Repeat, ScrollText, Settings } from 'lucide-react'
+import { ChevronRight, Repeat, ScrollText, Settings, Wallet } from 'lucide-react'
 import { Card, PageHeader } from '../components/ui'
 
 const PAGES = [
   { to: '/quotes', label: 'Quotes', hint: 'Prices your clients can accept online', icon: ScrollText },
+  { to: '/expenses', label: 'Expenses', hint: 'What you spend, with a photo of the receipt', icon: Wallet },
   { to: '/recurring', label: 'Recurring invoices', hint: 'Invoices that create themselves every month', icon: Repeat },
   { to: '/settings', label: 'Settings', hint: 'Business details, design, notifications, backup', icon: Settings },
 ]

@@ -1,10 +1,10 @@
 // Full-account backup (JSON) and restore, plus client CSV export/import.
 // Import only ever adds: nothing that exists is changed or removed.
-import { addPayments, listClients, listInvoices, listQuotes, listRecurring, saveClient, saveInvoice, saveRecurring, updateProfile } from './api'
+import { addPayments, listClients, listExpenses, listInvoices, listQuotes, listRecurring, saveClient, saveInvoice, saveRecurring, updateProfile } from './api'
 import { downloadCsv, parseCsv } from './csv'
 import { supabase } from './supabase'
 import { todayISO } from './format'
-import type { BusinessProfile, Client, ClientInput, Invoice, LineItem, Payment, Quote, RecurringTemplate } from './types'
+import type { BusinessProfile, Client, ClientInput, Expense, Invoice, LineItem, Payment, Quote, RecurringTemplate } from './types'
 
 export interface BackupInvoice extends Invoice {
   items: LineItem[]
@@ -21,7 +21,12 @@ export interface BackupFile {
   recurring: RecurringTemplate[]
   /** Missing in backups made before quotes existed. */
   quotes?: Quote[]
+  /** Missing in backups made before expenses existed. Receipt files are never included. */
+  expenses?: Expense[]
 }
+
+/** The same purchase, for skipping what a restore already added. */
+const expenseKey = (e: Expense) => JSON.stringify([e.spent_on, Number(e.amount), e.currency, e.category, e.vendor, e.note])
 
 function download(filename: string, content: string, type: string) {
   const url = URL.createObjectURL(new Blob([content], { type }))
@@ -37,9 +42,10 @@ function download(filename: string, content: string, type: string) {
 // ---------------------------------------------------------------------------
 
 export async function buildBackup(profile: BusinessProfile, includeLogo: boolean): Promise<BackupFile> {
-  const [clients, recurring, invRes, quoteRes] = await Promise.all([
+  const [clients, recurring, expenses, invRes, quoteRes] = await Promise.all([
     listClients(),
     listRecurring(),
+    listExpenses(),
     supabase
       .from('invoices')
       .select('*, invoice_items(description, quantity, unit_price, position), payments(amount, paid_on, method, reference)')
@@ -69,6 +75,7 @@ export async function buildBackup(profile: BusinessProfile, includeLogo: boolean
     invoices,
     recurring,
     quotes: (quoteRes.data ?? []) as Quote[],
+    expenses: expenses.map((e) => ({ ...e, receipt_path: null })),
   }
 }
 
@@ -105,6 +112,7 @@ export interface ImportResult {
   invoicesAdded: number
   recurringAdded: number
   quotesAdded: number
+  expensesAdded: number
   profileRestored: boolean
   skipped: string[]
 }
@@ -126,9 +134,10 @@ export async function importBackup(
   profile: BusinessProfile,
   onProgress?: (done: number, total: number) => void,
 ): Promise<{ result: ImportResult; profile: BusinessProfile | null }> {
-  const result: ImportResult = { clientsAdded: 0, clientsMatched: 0, invoicesAdded: 0, recurringAdded: 0, quotesAdded: 0, profileRestored: false, skipped: [] }
+  const result: ImportResult = { clientsAdded: 0, clientsMatched: 0, invoicesAdded: 0, recurringAdded: 0, quotesAdded: 0, expensesAdded: 0, profileRestored: false, skipped: [] }
   const quotes = backup.quotes ?? []
-  const total = backup.clients.length + backup.invoices.length + backup.recurring.length + quotes.length
+  const expenses = backup.expenses ?? []
+  const total = backup.clients.length + backup.invoices.length + backup.recurring.length + quotes.length + expenses.length
   let done = 0
   const tick = () => onProgress?.(++done, total)
 
@@ -240,6 +249,23 @@ export async function importBackup(
     }
     takenQuotes.add(q.number.toLowerCase())
     result.quotesAdded++
+  }
+
+  // Expenses. They have no number, so ones already here are recognised by their details.
+  const here = new Set(expenses.length ? (await listExpenses()).map(expenseKey) : [])
+  for (const e of expenses) {
+    tick()
+    const label = `Expense ${e.spent_on} ${e.vendor ?? e.category}`
+    if (here.has(expenseKey(e))) {
+      result.skipped.push(`${label}: already here.`)
+      continue
+    }
+    const { id: _id, user_id: _u, created_at: _c, updated_at: _up, ...fields } = e as Expense & { updated_at?: string }
+    const { error } = await supabase
+      .from('expenses')
+      .insert({ ...fields, receipt_path: null, client_id: e.client_id ? (clientMap.get(e.client_id) ?? null) : null })
+    if (error) result.skipped.push(`${label}: ${error.message}`)
+    else result.expensesAdded++
   }
 
   // Recurring schedules (paused)

@@ -271,6 +271,25 @@ export interface SharedQuote {
   >
 }
 
+/** Money the business spent. The receipt file is in the private invoice-receipts bucket. */
+export interface Expense {
+  id: string
+  user_id: string
+  spent_on: string
+  amount: number
+  currency: string
+  category: string
+  /** Who was paid. */
+  vendor: string | null
+  note: string | null
+  /** The client it was for, when it was for one. */
+  client_id: string | null
+  receipt_path: string | null
+  created_at: string
+}
+
+export type ExpenseInput = Omit<Expense, 'id' | 'user_id' | 'created_at'> & { id?: string }
+
 /** respond_to_quote: 'closed' = already answered, 'changed' = edited since the client opened it. */
 export type QuoteAnswer = 'ok' | 'not_found' | 'closed' | 'expired' | 'changed'
 

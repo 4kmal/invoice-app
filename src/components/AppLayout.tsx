@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react'
 import { NavLink, Link, Outlet, Navigate, useLocation } from 'react-router'
-import { ChartColumn, Ellipsis, FileText, LayoutDashboard, LogOut, Moon, Plus, ScrollText, Settings, Sun, Users } from 'lucide-react'
+import {
+  ChartColumn, Ellipsis, FileText, LayoutDashboard, LogOut, Moon, Plus, ScrollText, Settings, Sun, Users, Wallet,
+} from 'lucide-react'
 import { useAuth, wasSignedIn } from '../context/AuthProvider'
 import { useProfile } from '../context/ProfileProvider'
 import { useTheme } from '../context/ThemeProvider'
@@ -12,13 +14,14 @@ const DASHBOARD = { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: tru
 const INVOICES = { to: '/invoices', label: 'Invoices', icon: FileText, end: false }
 const QUOTES = { to: '/quotes', label: 'Quotes', icon: ScrollText, end: false }
 const CLIENTS = { to: '/clients', label: 'Clients', icon: Users, end: false }
+const EXPENSES = { to: '/expenses', label: 'Expenses', icon: Wallet, end: false }
 const INSIGHTS = { to: '/insights', label: 'Insights', icon: ChartColumn, end: false }
 const SETTINGS = { to: '/settings', label: 'Settings', icon: Settings, end: false }
 
-const SIDEBAR = [DASHBOARD, INVOICES, QUOTES, CLIENTS, INSIGHTS, SETTINGS]
+const SIDEBAR = [DASHBOARD, INVOICES, QUOTES, EXPENSES, CLIENTS, INSIGHTS, SETTINGS]
 /** Phones fit five tabs; the rest is behind the fifth, "More" (pages/More.tsx). */
 const TABS = [DASHBOARD, INVOICES, CLIENTS, INSIGHTS, { to: '/more', label: 'More', icon: Ellipsis, end: false }]
-const UNDER_MORE = ['/more', '/quotes', '/recurring', '/settings']
+const UNDER_MORE = ['/more', '/quotes', '/expenses', '/recurring', '/settings']
 
 export function Logo({ className }: { className?: string }) {
   return (

@@ -7,6 +7,8 @@ import type {
   Client,
   ClientEmail,
   ClientInput,
+  Expense,
+  ExpenseInput,
   DocData,
   Invoice,
   InvoiceDraft,
@@ -501,6 +503,52 @@ export async function resetQuoteLink(quoteId: string): Promise<string> {
   const { error } = await supabase.from('quotes').update({ share_token: token }).eq('id', quoteId)
   check(error)
   return token
+}
+
+// ---------------------------------------------------------------------------
+// Expenses and their receipts
+// ---------------------------------------------------------------------------
+
+/** Newest first; `from` limits it to that day onwards. */
+export async function listExpenses(from?: string): Promise<Expense[]> {
+  let query = supabase.from('expenses').select('*').order('spent_on', { ascending: false }).order('created_at', { ascending: false })
+  if (from) query = query.gte('spent_on', from)
+  const { data, error } = await query
+  check(error)
+  return (data ?? []) as Expense[]
+}
+
+export async function saveExpense({ id, ...fields }: ExpenseInput): Promise<void> {
+  const { error } = id ? await supabase.from('expenses').update(fields).eq('id', id) : await supabase.from('expenses').insert(fields)
+  check(error)
+}
+
+export async function deleteExpense(e: Pick<Expense, 'id' | 'receipt_path'>): Promise<void> {
+  const { error } = await supabase.from('expenses').delete().eq('id', e.id)
+  check(error)
+  if (e.receipt_path) await deleteReceipt(e.receipt_path)
+}
+
+const receipts = () => supabase.storage.from('invoice-receipts')
+
+/** Stores a receipt in the user's own folder → its path. */
+export async function uploadReceipt(userId: string, file: Blob): Promise<string> {
+  const path = `${userId}/${crypto.randomUUID()}.${file.type === 'application/pdf' ? 'pdf' : 'jpg'}`
+  const { error } = await receipts().upload(path, file, { contentType: file.type })
+  if (error) throw new Error(`The receipt couldn’t be uploaded: ${error.message}`)
+  return path
+}
+
+/** Nothing refers to the file any more, so a failure only leaves an unused file behind. */
+export async function deleteReceipt(path: string): Promise<void> {
+  await receipts().remove([path]).catch(() => {})
+}
+
+/** A link to a private receipt that works for five minutes. */
+export async function receiptUrl(path: string): Promise<string> {
+  const { data, error } = await receipts().createSignedUrl(path, 300)
+  if (error) throw new Error(`The receipt couldn’t be opened: ${error.message}`)
+  return data.signedUrl
 }
 
 // ---------------------------------------------------------------------------

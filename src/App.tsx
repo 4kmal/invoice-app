@@ -16,6 +16,7 @@ import InvoiceView from './pages/InvoiceView'
 import Clients from './pages/Clients'
 import Settings from './pages/Settings'
 import Recurring from './pages/Recurring'
+import Expenses from './pages/Expenses'
 import Quotes from './pages/Quotes'
 import QuoteView from './pages/QuoteView'
 import More from './pages/More'
@@ -75,6 +76,7 @@ export default function App() {
                     }
                   />
                   <Route path="clients" element={<Clients />} />
+                  <Route path="expenses" element={<Expenses />} />
                   <Route path="settings" element={<Settings />} />
                   <Route path="more" element={<More />} />
                 </Route>

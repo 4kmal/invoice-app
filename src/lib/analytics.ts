@@ -4,7 +4,9 @@
 
 import { addDaysISO, balanceDue, daysBetween, parseISODate } from './format'
 import { round2 } from './totals'
-import type { Client, InvoiceSummary } from './types'
+import type { Client, Expense, InvoiceSummary } from './types'
+
+type Exp = Pick<Expense, 'spent_on' | 'amount' | 'currency' | 'category'>
 
 type Inv = Pick<
   InvoiceSummary,
@@ -53,10 +55,11 @@ export function monthLabel(key: string, withYear = false): string {
   return new Date(y, m - 1, 1).toLocaleDateString('en-GB', withYear ? { month: 'short', year: 'numeric' } : { month: 'short' })
 }
 
-/** Currencies used by non-draft invoices, most used first. */
-export function currenciesUsed(invoices: Inv[]): string[] {
+/** Currencies used by non-draft invoices (most used first), then any used only by expenses. */
+export function currenciesUsed(invoices: Inv[], expenses: Exp[] = []): string[] {
   const counts = new Map<string, number>()
   for (const i of invoices) if (i.status !== 'draft') counts.set(i.currency, (counts.get(i.currency) ?? 0) + 1)
+  for (const e of expenses) if (!counts.has(e.currency)) counts.set(e.currency, 0)
   return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c)
 }
 
@@ -69,11 +72,17 @@ export interface MonthPoint {
   label: string // "Nov" (or "Nov 2026" when the range spans years)
   invoiced: number // non-draft invoices by issue date
   received: number // payments by the date they arrived
+  expenses: number // by the date they were paid
+  profit: number // received − expenses
 }
 
-export function monthlySeries(invoices: Inv[], today: string, months: number, currency: string): MonthPoint[] {
+export function monthlySeries(invoices: Inv[], today: string, months: number, currency: string, expenses: Exp[] = []): MonthPoint[] {
   const keys = lastMonths(today, months)
-  const rows = new Map(keys.map((k) => [k, { invoiced: 0, received: 0 }]))
+  const rows = new Map(keys.map((k) => [k, { invoiced: 0, received: 0, expenses: 0 }]))
+  for (const e of expenses) {
+    const row = e.currency === currency ? rows.get(monthKey(e.spent_on)) : undefined
+    if (row) row.expenses += Number(e.amount)
+  }
   for (const inv of invoices) {
     if (inv.currency !== currency) continue
     if (inv.status !== 'draft') {
@@ -88,8 +97,36 @@ export function monthlySeries(invoices: Inv[], today: string, months: number, cu
   const spansYears = keys[0].slice(0, 4) !== keys[keys.length - 1].slice(0, 4)
   return keys.map((k) => {
     const r = rows.get(k)!
-    return { month: k, label: monthLabel(k, spansYears && (k.endsWith('-01') || k === keys[0])), invoiced: round2(r.invoiced), received: round2(r.received) }
+    return {
+      month: k,
+      label: monthLabel(k, spansYears && (k.endsWith('-01') || k === keys[0])),
+      invoiced: round2(r.invoiced),
+      received: round2(r.received),
+      expenses: round2(r.expenses),
+      profit: round2(r.received - r.expenses),
+    }
   })
+}
+
+// ---------------------------------------------------------------------------
+// Expenses
+// ---------------------------------------------------------------------------
+
+/** Money spent per category between two dates (inclusive), largest first. */
+export function expenseShares(expenses: Exp[], from: string, to: string, currency: string) {
+  const map = new Map<string, { category: string; amount: number; count: number }>()
+  for (const e of expenses) {
+    if (e.currency !== currency || e.spent_on < from || e.spent_on > to) continue
+    const row = map.get(e.category) ?? { category: e.category, amount: 0, count: 0 }
+    row.amount += Number(e.amount)
+    row.count++
+    map.set(e.category, row)
+  }
+  const total = round2([...map.values()].reduce((s, r) => s + r.amount, 0))
+  const rows = [...map.values()]
+    .sort((a, b) => b.amount - a.amount)
+    .map((r) => ({ ...r, amount: round2(r.amount), share: total > 0 ? r.amount / total : 0 }))
+  return { rows, total }
 }
 
 // ---------------------------------------------------------------------------
@@ -315,11 +352,17 @@ export function goalProgress(invoices: Inv[], today: string, goal: number, curre
   }
 }
 
-export function taxReserve(invoices: Inv[], today: string, pct: number, currency: string) {
-  const month = receivedBetween(invoices, monthStart(today), today, currency)
-  const year = receivedBetween(invoices, yearStart(today), today, currency)
+/** A share of what's left after expenses, never below zero. An estimate: not every cost is deductible. */
+export function taxReserve(invoices: Inv[], today: string, pct: number, currency: string, expenses: Exp[] = []) {
   const rate = Math.min(Math.max(pct, 0), 100) / 100
-  return { pct, month: round2(month * rate), year: round2(year * rate), receivedMonth: month, receivedYear: year }
+  const since = (from: string) => {
+    const received = receivedBetween(invoices, from, today, currency)
+    const spent = expenseShares(expenses, from, today, currency).total
+    return { received, spent, reserve: round2(Math.max(received - spent, 0) * rate) }
+  }
+  const month = since(monthStart(today))
+  const year = since(yearStart(today))
+  return { pct, month: month.reserve, year: year.reserve, receivedYear: year.received, expensesYear: year.spent }
 }
 
 /** Average non-draft invoice total over the last 12 months (0 when there are none). */

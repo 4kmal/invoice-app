@@ -4,15 +4,15 @@ import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Toolt
 import {
   Calculator, ChartColumn, CircleAlert, CircleCheck, Clock, OctagonAlert, Settings as SettingsIcon, Table2, TriangleAlert,
 } from 'lucide-react'
-import { listInvoices, listRecurring } from '../lib/api'
+import { listExpenses, listInvoices, listRecurring } from '../lib/api'
 import {
-  agingBuckets, averageInvoice, cashForecast, clientShares, currenciesUsed, monthlySeries, paymentBehaviour, rateHelper,
+  agingBuckets, averageInvoice, cashForecast, clientShares, currenciesUsed, expenseShares, monthlySeries, paymentBehaviour, rateHelper,
   type AgingKey, type MonthPoint,
 } from '../lib/analytics'
 import { formatDate, formatMoney, formatMoneyCompact, formatMoneyWhole, todayISO } from '../lib/format'
 import { useAsync } from '../lib/useAsync'
 import { VIZ } from '../lib/viz'
-import type { BusinessProfile, InvoiceSummary, RecurringTemplate } from '../lib/types'
+import type { BusinessProfile, Expense, InvoiceSummary, RecurringTemplate } from '../lib/types'
 import { projectedRuns } from '../lib/recurring'
 import { useLoadedProfile } from '../context/ProfileProvider'
 import { Card, cx, ErrorBox, Field, inputClass, PageHeader, StatSkeleton } from '../components/ui'
@@ -22,35 +22,37 @@ const RANGES = [6, 12, 24] as const
 export default function Insights() {
   const profile = useLoadedProfile()
   const { data, error, loading, reload } = useAsync(
-    () => Promise.all([listInvoices(), listRecurring()]).then(([invoices, templates]) => ({ invoices, templates })),
+    () => Promise.all([listInvoices(), listRecurring(), listExpenses()]).then(([invoices, templates, expenses]) => ({ invoices, templates, expenses })),
     [],
   )
   if (loading && !data) return <StatSkeleton />
   if (error) return <ErrorBox message={error} onRetry={reload} />
-  return <InsightsView invoices={data?.invoices ?? []} templates={data?.templates ?? []} profile={profile} />
+  return <InsightsView invoices={data?.invoices ?? []} templates={data?.templates ?? []} expenses={data?.expenses ?? []} profile={profile} />
 }
 
 /** The whole Insights page for a given set of invoices (pure: no fetching). */
 export function InsightsView({
   invoices,
   templates = [],
+  expenses = [],
   profile,
   today = todayISO(),
 }: {
   invoices: InvoiceSummary[]
   templates?: RecurringTemplate[]
+  expenses?: Expense[]
   profile: Pick<BusinessProfile, 'default_currency' | 'monthly_goal' | 'billable_hours'>
   today?: string
 }) {
   const [months, setMonths] = useState<(typeof RANGES)[number]>(12)
   const [pickedCurrency, setPickedCurrency] = useState<string | null>(null)
 
-  const currencies = useMemo(() => currenciesUsed(invoices), [invoices])
+  const currencies = useMemo(() => currenciesUsed(invoices, expenses), [invoices, expenses])
   const currency =
     pickedCurrency ?? (currencies.includes(profile.default_currency) || currencies.length === 0 ? profile.default_currency : currencies[0])
 
   const m = useMemo(() => {
-    const series = monthlySeries(invoices, today, months, currency)
+    const series = monthlySeries(invoices, today, months, currency, expenses)
     const from = `${series[0].month}-01`
     const inCur = invoices.filter((i) => i.currency === currency)
     const behaviour = paymentBehaviour(inCur)
@@ -59,6 +61,7 @@ export function InsightsView({
       series,
       from,
       shares: clientShares(invoices, from, today, currency),
+      spending: expenseShares(expenses, from, today, currency),
       behaviour,
       aging: agingBuckets(invoices, today, currency),
       // Not-yet-created recurring invoices count towards the forecast too.
@@ -76,10 +79,13 @@ export function InsightsView({
         : null,
       avgInvoice: averageInvoice(invoices, today, currency),
     }
-  }, [invoices, templates, today, months, currency])
+  }, [invoices, templates, expenses, today, months, currency])
 
   const money = (n: number) => formatMoneyWhole(n, currency)
   const outstanding = m.aging.reduce((s, b) => s + b.amount, 0)
+  // Profit means nothing until there are costs to take off, so it appears with the first expense.
+  const tracksExpenses = expenses.length > 0
+  const period = `in the last ${months} months`
 
   return (
     <>
@@ -115,9 +121,15 @@ export function InsightsView({
       </div>
 
       {/* Headline numbers */}
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
-        <Tile label="Received" value={money(m.received)} sub={`in the last ${months} months`} />
-        <Tile label="Invoiced" value={money(m.invoiced)} sub={`in the last ${months} months`} />
+      <div className={cx('grid grid-cols-2 gap-3 sm:gap-4', tracksExpenses ? 'lg:grid-cols-3' : 'xl:grid-cols-4')}>
+        <Tile label="Received" value={money(m.received)} sub={period} />
+        {tracksExpenses && (
+          <>
+            <Tile label="Expenses" value={money(m.spending.total)} sub={period} />
+            <Tile label="Profit" value={money(m.received - m.spending.total)} sub="received minus expenses, before tax" />
+          </>
+        )}
+        <Tile label="Invoiced" value={money(m.invoiced)} sub={period} />
         <Tile label="Outstanding now" value={money(outstanding)} sub={`${m.aging.reduce((s, b) => s + b.count, 0)} unpaid invoice(s)`} />
         <Tile
           label="Average time to pay"
@@ -126,10 +138,18 @@ export function InsightsView({
         />
       </div>
 
-      <IncomeCard series={m.series} currency={currency} goal={profile.monthly_goal ? Number(profile.monthly_goal) : null} />
+      <IncomeCard
+        series={m.series}
+        currency={currency}
+        goal={profile.monthly_goal ? Number(profile.monthly_goal) : null}
+        withExpenses={tracksExpenses}
+      />
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
-        <ClientBreakdown shares={m.shares} currency={currency} months={months} />
+        <div className="space-y-6">
+          <ClientBreakdown shares={m.shares} currency={currency} months={months} />
+          {tracksExpenses && <SpendingBreakdown spending={m.spending} currency={currency} months={months} />}
+        </div>
         <PaymentBehaviourCard behaviour={m.behaviour} aging={m.aging} currency={currency} />
       </div>
 
@@ -184,22 +204,38 @@ function Swatch({ color, label }: { color: string; label: string }) {
 
 // --- 1. Income chart --------------------------------------------------------
 
-function IncomeCard({ series, currency, goal }: { series: MonthPoint[]; currency: string; goal: number | null }) {
+const SERIES = {
+  received: { label: 'Received', color: VIZ.series1 },
+  invoiced: { label: 'Invoiced', color: VIZ.series2 },
+  expenses: { label: 'Expenses', color: VIZ.series3 },
+}
+
+function IncomeCard({
+  series,
+  currency,
+  goal,
+  withExpenses,
+}: {
+  series: MonthPoint[]
+  currency: string
+  goal: number | null
+  withExpenses: boolean
+}) {
   const [asTable, setAsTable] = useState(false)
-  const max = Math.max(goal ?? 0, ...series.flatMap((p) => [p.invoiced, p.received]))
+  const keys = (['received', 'invoiced', 'expenses'] as const).filter((k) => k !== 'expenses' || withExpenses)
+  const max = Math.max(goal ?? 0, ...series.flatMap((p) => keys.map((k) => p[k])))
   const axis = (n: number) => (max >= 10_000 ? formatMoneyCompact(n, currency) : formatMoneyWhole(n, currency))
-  const empty = series.every((p) => p.invoiced === 0 && p.received === 0)
+  const empty = series.every((p) => keys.every((k) => p[k] === 0))
 
   return (
     <Card className="mt-6 p-5">
       <CardHeader
-        title="Income"
-        sub="Money invoiced vs actually received, per month"
+        title={withExpenses ? 'Income and expenses' : 'Income'}
+        sub={withExpenses ? 'Money received, invoiced and spent, per month' : 'Money invoiced vs actually received, per month'}
         right={
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <div className="flex items-center gap-3">
-              <Swatch color={VIZ.series1} label="Received" />
-              <Swatch color={VIZ.series2} label="Invoiced" />
+              {keys.map((k) => <Swatch key={k} color={SERIES[k].color} label={SERIES[k].label} />)}
             </div>
             <button
               onClick={() => setAsTable((v) => !v)}
@@ -221,6 +257,8 @@ function IncomeCard({ series, currency, goal }: { series: MonthPoint[]; currency
                 <th className="py-2 font-medium">Month</th>
                 <th className="py-2 text-right font-medium">Invoiced</th>
                 <th className="py-2 text-right font-medium">Received</th>
+                {withExpenses && <th className="py-2 text-right font-medium">Expenses</th>}
+                {withExpenses && <th className="py-2 pl-2 text-right font-medium">Profit</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-100 tabular-nums">
@@ -229,6 +267,8 @@ function IncomeCard({ series, currency, goal }: { series: MonthPoint[]; currency
                   <td className="py-2 text-zinc-700">{formatDate(`${p.month}-01`).replace(/^1 /, '')}</td>
                   <td className="py-2 text-right text-zinc-900">{formatMoney(p.invoiced, currency)}</td>
                   <td className="py-2 text-right text-zinc-900">{formatMoney(p.received, currency)}</td>
+                  {withExpenses && <td className="py-2 text-right text-zinc-900">{formatMoney(p.expenses, currency)}</td>}
+                  {withExpenses && <td className="py-2 pl-2 text-right font-medium text-zinc-900">{formatMoney(p.profit, currency)}</td>}
                 </tr>
               ))}
             </tbody>
@@ -261,13 +301,24 @@ function IncomeCard({ series, currency, goal }: { series: MonthPoint[]; currency
                   active && payload?.length ? (
                     <div className="rounded-lg bg-surface px-3 py-2 text-xs shadow-lg ring-1 ring-zinc-200">
                       <p className="mb-1 font-semibold text-zinc-900">{String(label)}</p>
-                      {payload.map((p) => (
-                        <p key={String(p.dataKey)} className="flex items-center gap-2 text-zinc-600">
-                          <span className="size-2 rounded-[2px]" style={{ background: p.dataKey === 'received' ? VIZ.series1 : VIZ.series2 }} />
-                          {p.dataKey === 'received' ? 'Received' : 'Invoiced'}
-                          <span className="ml-auto pl-4 font-medium text-zinc-900 tabular-nums">{formatMoney(Number(p.value), currency)}</span>
+                      {payload.map((p) => {
+                        const s = SERIES[p.dataKey as keyof typeof SERIES]
+                        return (
+                          <p key={s.label} className="flex items-center gap-2 text-zinc-600">
+                            <span className="size-2 rounded-[2px]" style={{ background: s.color }} />
+                            {s.label}
+                            <span className="ml-auto pl-4 font-medium text-zinc-900 tabular-nums">{formatMoney(Number(p.value), currency)}</span>
+                          </p>
+                        )
+                      })}
+                      {withExpenses && (
+                        <p className="mt-1 flex border-t border-zinc-100 pt-1 text-zinc-600">
+                          Profit
+                          <span className="ml-auto pl-4 font-medium text-zinc-900 tabular-nums">
+                            {formatMoney((payload[0].payload as MonthPoint).profit, currency)}
+                          </span>
                         </p>
-                      ))}
+                      )}
                       {goal ? <p className="mt-1 border-t border-zinc-100 pt-1 text-zinc-500">Goal {formatMoneyWhole(goal, currency)}</p> : null}
                     </div>
                   ) : null
@@ -282,13 +333,14 @@ function IncomeCard({ series, currency, goal }: { series: MonthPoint[]; currency
                   label={{ value: `Goal ${formatMoneyWhole(goal, currency)}`, position: 'insideTopLeft', fill: VIZ.ink2, fontSize: 11 }}
                 />
               ) : null}
-              <Bar dataKey="received" name="Received" fill={VIZ.series1} radius={[4, 4, 0, 0]} maxBarSize={24} animationDuration={500} />
-              <Bar dataKey="invoiced" name="Invoiced" fill={VIZ.series2} radius={[4, 4, 0, 0]} maxBarSize={24} animationDuration={500} />
+              {keys.map((k) => (
+                <Bar key={k} dataKey={k} name={SERIES[k].label} fill={SERIES[k].color} radius={[4, 4, 0, 0]} maxBarSize={24} animationDuration={500} />
+              ))}
             </BarChart>
           </ResponsiveContainer>
           {empty && (
             <p className="absolute inset-0 flex items-center justify-center text-sm text-zinc-500">
-              Nothing invoiced in this period yet.
+              Nothing in this period yet.
             </p>
           )}
         </div>
@@ -296,6 +348,11 @@ function IncomeCard({ series, currency, goal }: { series: MonthPoint[]; currency
       {!goal && (
         <p className="mt-3 text-xs text-zinc-500">
           Tip: set a monthly income goal in <Link to="/settings" className="font-medium text-indigo-600 hover:text-indigo-500">Settings</Link> to see it on this chart.
+        </p>
+      )}
+      {!withExpenses && (
+        <p className="mt-1 text-xs text-zinc-500">
+          Add your <Link to="/expenses" className="font-medium text-indigo-600 hover:text-indigo-500">expenses</Link> to see your profit too.
         </p>
       )}
     </Card>
@@ -357,6 +414,47 @@ function ClientBreakdown({
             )}
           </ul>
         </>
+      )}
+    </Card>
+  )
+}
+
+/** Expenses by category, same shape as the client breakdown next to it. */
+function SpendingBreakdown({
+  spending,
+  currency,
+  months,
+}: {
+  spending: ReturnType<typeof expenseShares>
+  currency: string
+  months: number
+}) {
+  const maxAmount = spending.rows[0]?.amount ?? 0
+  return (
+    <Card className="p-5">
+      <CardHeader
+        title="Where your money goes"
+        sub={`Expenses by category, last ${months} months`}
+        right={<Link to="/expenses" className="text-xs font-medium text-indigo-600 hover:text-indigo-500">All expenses</Link>}
+      />
+      {spending.rows.length === 0 ? (
+        <p className="py-8 text-center text-sm text-zinc-500">No {currency} expenses in this period.</p>
+      ) : (
+        <ul className="space-y-3">
+          {spending.rows.map((r) => (
+            <li key={r.category}>
+              <div className="mb-1 flex items-baseline justify-between gap-3 text-sm">
+                <span className="truncate text-zinc-800">{r.category}</span>
+                <span className="shrink-0 text-zinc-900 tabular-nums">
+                  {formatMoneyWhole(r.amount, currency)} <span className="text-zinc-500">· {Math.round(r.share * 100)}%</span>
+                </span>
+              </div>
+              <div className="h-3 w-full" aria-hidden="true">
+                <div className="h-3 rounded-r" style={{ width: `${Math.max(2, (r.amount / maxAmount) * 100)}%`, background: VIZ.series3 }} />
+              </div>
+            </li>
+          ))}
+        </ul>
       )}
     </Card>
   )

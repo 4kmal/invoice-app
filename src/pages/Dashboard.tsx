@@ -3,12 +3,12 @@ import {
   AlertTriangle, ArrowRight, BellRing, Building2, CheckCircle2, CircleCheck, CircleDollarSign, Clock, FilePlus2, FileText, PiggyBank, Target, TrendingUp,
 } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
-import { convertQuote, listInvoices, listQuotesToInvoice } from '../lib/api'
+import { convertQuote, listExpenses, listInvoices, listQuotesToInvoice } from '../lib/api'
 import { goalProgress, receiptsBetween, taxReserve } from '../lib/analytics'
 import { displayStatus, formatMoney, formatMoneyWhole, parseISODate, sumByCurrency, sumOwedByCurrency, todayISO } from '../lib/format'
 import { VIZ } from '../lib/viz'
 import { errorMessage } from '../lib/supabase'
-import type { BusinessProfile, InvoiceSummary, QuoteSummary } from '../lib/types'
+import type { BusinessProfile, Expense, InvoiceSummary, QuoteSummary } from '../lib/types'
 import { useAsync } from '../lib/useAsync'
 import { useLoadedProfile } from '../context/ProfileProvider'
 import { useToast } from '../context/ToastProvider'
@@ -26,7 +26,9 @@ function greeting(): string {
 export default function Dashboard() {
   const profile = useLoadedProfile()
   const { data: invoices, error, loading, reload } = useAsync(listInvoices, [])
-  const quotesQ = useAsync(listQuotesToInvoice, []) // an extra: if it fails, the rest still shows
+  // Extras: if one fails, the rest still shows.
+  const quotesQ = useAsync(listQuotesToInvoice, [])
+  const expensesQ = useAsync(() => listExpenses(`${todayISO().slice(0, 4)}-01-01`), [])
   const hidden = useHiddenIds()
   const [paying, setPaying] = useState<InvoiceSummary | null>(null)
   const [reminding, setReminding] = useState<InvoiceSummary | null>(null)
@@ -115,7 +117,7 @@ export default function Dashboard() {
         />
       </div>
 
-      <PlanningCards invoices={all} today={today} profile={profile} />
+      <PlanningCards invoices={all} expenses={(expensesQ.data ?? []).filter((e) => !hidden.has(e.id))} today={today} profile={profile} />
 
       <div className="mt-6 grid gap-6 xl:grid-cols-5">
         <Card className="overflow-hidden xl:col-span-3">
@@ -240,10 +242,13 @@ function AcceptedQuotes({ quotes }: { quotes: QuoteSummary[] }) {
 /** Monthly goal progress + tax set-aside. Each appears only once configured in Settings. */
 export function PlanningCards({
   invoices,
+  expenses = [],
   today,
   profile,
 }: {
   invoices: InvoiceSummary[]
+  /** This year's. */
+  expenses?: Expense[]
   today: string
   profile: Pick<BusinessProfile, 'default_currency' | 'monthly_goal' | 'tax_reserve_pct'>
 }) {
@@ -269,7 +274,7 @@ export function PlanningCards({
   }
 
   const g = goal ? goalProgress(invoices, today, goal, currency) : null
-  const t = pct ? taxReserve(invoices, today, pct, currency) : null
+  const t = pct ? taxReserve(invoices, today, pct, currency, expenses) : null
   const reached = !!g && g.progress >= 1
 
   return (
@@ -322,8 +327,10 @@ export function PlanningCards({
             {money(t.month)} <span className="text-base font-normal text-zinc-500">this month</span>
           </p>
           <p className="mt-2 text-sm text-zinc-600">
-            {money(t.year)} for {today.slice(0, 4)} so far, from {money(t.receivedYear)} received.
+            {money(t.year)} for {today.slice(0, 4)} so far, from {money(t.receivedYear)} received
+            {t.expensesYear > 0 && ` minus ${money(t.expensesYear)} in expenses`}.
           </p>
+          {t.expensesYear > 0 && <p className="mt-1 text-xs text-zinc-500">An estimate: not every cost may be deductible.</p>}
         </Card>
       )}
     </div>

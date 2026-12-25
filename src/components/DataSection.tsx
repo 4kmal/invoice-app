@@ -49,9 +49,9 @@ export function DataSection() {
       <div>
         <p className="text-sm font-medium text-zinc-700">Full backup</p>
         <p className="mt-1 text-xs text-zinc-500">
-          Everything in one JSON file: business details, clients, invoices with line items and payments, quotes, and recurring
-          schedules. Restoring adds to this account and never overwrites: invoices and quotes whose number already exists are
-          skipped, and recurring schedules come back paused.
+          One JSON file with your business details, clients, invoices with line items and payments, quotes, expenses and
+          recurring schedules. Receipt photos and PDFs are not in it: open each one from Expenses to save it. Restoring adds to
+          this account and never overwrites: anything already here is skipped, and recurring schedules come back paused.
         </p>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <Button
@@ -169,6 +169,7 @@ export function DataSection() {
               <li>{plural(pendingBackup.clients.length, 'client')}</li>
               <li>{plural(pendingBackup.invoices.length, 'invoice')}</li>
               <li>{plural(pendingBackup.quotes?.length ?? 0, 'quote')}</li>
+              <li>{plural(pendingBackup.expenses?.length ?? 0, 'expense')} (without receipt files)</li>
               <li>{plural(pendingBackup.recurring.length, 'recurring schedule')} (added paused)</li>
             </ul>
             <p className="text-xs text-zinc-500">
@@ -204,6 +205,7 @@ export function DataSection() {
                 {result.clientsMatched > 0 && `, ${result.clientsMatched} matched to clients you already had`}
               </li>
               <li>{plural(result.quotesAdded, 'quote')} added</li>
+              <li>{plural(result.expensesAdded, 'expense')} added</li>
               <li>{plural(result.recurringAdded, 'recurring schedule')} added (paused: turn them on in Recurring)</li>
               {result.profileRestored && <li>Business details filled in</li>}
             </ul>

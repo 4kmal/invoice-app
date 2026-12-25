@@ -117,6 +117,11 @@ export function parseISODate(s: string): Date {
   return new Date(y, (m || 1) - 1, d || 1)
 }
 
+/** '2026-12' → "December 2026" */
+export function monthTitle(month: string): string {
+  return parseISODate(`${month}-01`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })
+}
+
 export function addDaysISO(s: string, days: number): string {
   const d = parseISODate(s)
   d.setDate(d.getDate() + days)

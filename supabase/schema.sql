@@ -293,6 +293,30 @@ create index if not exists quotes_client_idx on public.quotes (client_id);
 create index if not exists quotes_invoice_idx on public.quotes (invoice_id);
 
 -- ---------------------------------------------------------------------------
+-- Expenses: what the business spent. The receipt photo or PDF lives in the private
+-- 'invoice-receipts' Storage bucket (see the end of this file), not in the database.
+-- ---------------------------------------------------------------------------
+
+create table if not exists public.expenses (
+  id            uuid primary key default gen_random_uuid(),
+  user_id       uuid not null default auth.uid() references public.ba_user (id) on delete cascade,
+  spent_on      date not null default current_date,
+  amount        numeric(12, 2) not null check (amount > 0),
+  currency      text not null default 'USD' check (char_length(currency) = 3),
+  category      text not null default 'Other' check (char_length(category) between 1 and 60),
+  vendor        text check (char_length(vendor) <= 200),
+  note          text check (char_length(note) <= 1000),
+  client_id     uuid references public.clients (id) on delete set null,
+  -- <user id>/<random>.<ext> in the bucket: only ever a file in the owner's own folder
+  receipt_path  text check (char_length(receipt_path) <= 200),
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now(),
+  constraint expenses_receipt_in_own_folder check (receipt_path like user_id::text || '/%')
+);
+create index if not exists expenses_user_spent_idx on public.expenses (user_id, spent_on desc);
+create index if not exists expenses_client_idx on public.expenses (client_id);
+
+-- ---------------------------------------------------------------------------
 -- Notifications: per-user settings + an outbox the notify-dispatch Edge Function drains
 -- ---------------------------------------------------------------------------
 
@@ -1225,6 +1249,24 @@ create policy "own quotes" on public.quotes
                                         where i.id = invoice_id and i.user_id = (select auth.uid())))
   );
 
+drop trigger if exists expenses_touch on public.expenses;
+create trigger expenses_touch before update on public.expenses
+  for each row execute function public.touch_updated_at();
+
+alter table public.expenses enable row level security;
+revoke all on public.expenses from anon;
+grant select, insert, update, delete on public.expenses to authenticated;
+
+drop policy if exists "own expenses" on public.expenses;
+create policy "own expenses" on public.expenses
+  for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (
+    user_id = (select auth.uid())
+    and (client_id is null or exists (select 1 from public.clients c
+                                       where c.id = client_id and c.user_id = (select auth.uid())))
+  );
+
 -- ---------------------------------------------------------------------------
 -- Row Level Security
 -- ---------------------------------------------------------------------------
@@ -1331,6 +1373,44 @@ create policy "own invoice items" on public.invoice_items
 -- ---------------------------------------------------------------------------
 -- Scheduled jobs (pg_cron)
 -- ---------------------------------------------------------------------------
+
+-- ---------------------------------------------------------------------------
+-- Receipt files (Supabase Storage): private, one folder per user, 2 MB each
+-- ---------------------------------------------------------------------------
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('invoice-receipts', 'invoice-receipts', false, 2097152, array['image/jpeg', 'image/png', 'image/webp', 'application/pdf'])
+on conflict (id) do update
+  set public = excluded.public, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "invoice receipts: read own" on storage.objects;
+create policy "invoice receipts: read own" on storage.objects
+  for select to authenticated
+  using (bucket_id = 'invoice-receipts' and (storage.foldername(name))[1] = (select auth.uid())::text);
+
+-- How many receipts the user has. A policy can't count its own table, so this does it as the owner.
+create or replace function public.receipt_count()
+returns bigint language sql stable security definer set search_path = '' as $$
+  select count(*) from storage.objects
+   where bucket_id = 'invoice-receipts' and name like (select auth.uid())::text || '/%';
+$$;
+revoke all on function public.receipt_count() from public, anon;
+grant execute on function public.receipt_count() to authenticated;
+
+-- Up to 500 files each, so one account can't fill the project's storage.
+drop policy if exists "invoice receipts: add own" on storage.objects;
+create policy "invoice receipts: add own" on storage.objects
+  for insert to authenticated
+  with check (
+    bucket_id = 'invoice-receipts'
+    and (storage.foldername(name))[1] = (select auth.uid())::text
+    and (select public.receipt_count()) < 500
+  );
+
+drop policy if exists "invoice receipts: delete own" on storage.objects;
+create policy "invoice receipts: delete own" on storage.objects
+  for delete to authenticated
+  using (bucket_id = 'invoice-receipts' and (storage.foldername(name))[1] = (select auth.uid())::text);
 
 create extension if not exists pg_cron with schema pg_catalog;
 

@@ -9,6 +9,7 @@ const GROUPS: { title: string; keys: [string[], string][] }[] = [
     keys: [
       [['N'], 'New invoice'],
       [['Q'], 'New quote'],
+      [['E'], 'Add an expense'],
       [['/'], 'Search this page'],
       [['?'], 'Show keyboard shortcuts'],
     ],
@@ -32,6 +33,7 @@ export function GlobalShortcuts() {
   useHotkeys([
     { combo: 'n', handler: () => navigate('/invoices/new') },
     { combo: 'q', handler: () => navigate('/quotes/new') },
+    { combo: 'e', handler: () => navigate('/expenses?new=1') },
     {
       combo: '/',
       handler: () => {

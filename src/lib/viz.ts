@@ -7,6 +7,8 @@ export const VIZ = {
   series1: '#2a78d6',
   /** Categorical slot 2 — "Invoiced". */
   series2: '#eb6834',
+  /** Categorical slot 3 — "Expenses". */
+  series3: '#00a888',
   /** Diverging poles for early (−) vs late (+) payment. */
   early: '#2a78d6',
   late: '#e34948',

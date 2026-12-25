@@ -18,6 +18,8 @@ export interface BusinessProfile {
   payment_details: string | null
   /** Keys from PAYMENT_LOGOS (lib/branding.ts) shown above the payment instructions. */
   payment_logos: string[]
+  /** Payment QR (e.g. DuitNow) as a small data URL; see showPaymentQr in lib/branding.ts. */
+  payment_qr: string | null
   default_currency: string
   default_tax_label: string
   default_tax_rate: number
@@ -99,6 +101,9 @@ export interface Invoice {
   recurring_period: string | null
   /** Public link: /i/<share_token> (never works for drafts). */
   share_token: string
+  /** The client pressed "I've paid" on the share link and you haven't answered yet, with their reference. */
+  payment_claimed_at: string | null
+  payment_claim_note: string | null
   created_at: string
   updated_at: string
 }
@@ -109,6 +114,8 @@ export interface NotificationSettings {
   notify_created: boolean
   notify_overdue: boolean
   notify_paid: boolean
+  /** Alerts when a client responds on a share link: Telegram if connected, otherwise email. */
+  notify_client_actions: boolean
   client_reminders: boolean
   remind_days_before: number
   remind_days_after: number
@@ -125,17 +132,20 @@ export interface InvoiceEmail {
 
 export type NotificationPrefs = Pick<
   NotificationSettings,
-  'notify_created' | 'notify_overdue' | 'notify_paid' | 'client_reminders' | 'remind_days_before' | 'remind_days_after'
+  | 'notify_created' | 'notify_overdue' | 'notify_paid' | 'notify_client_actions'
+  | 'client_reminders' | 'remind_days_before' | 'remind_days_after'
 >
 
 /** What get_shared_invoice returns for a public share link. */
 export interface SharedInvoice {
   invoice: Omit<DocData, 'items'>
+  /** The client has already pressed "I've paid". */
+  payment_claimed: boolean
   items: LineItem[]
   profile: Pick<
     BusinessProfile,
     | 'business_name' | 'email' | 'phone' | 'website' | 'address' | 'tax_id' | 'logo_data' | 'payment_details' | 'payment_logos'
-    | 'invoice_accent' | 'invoice_layout'
+    | 'payment_qr' | 'default_currency' | 'invoice_accent' | 'invoice_layout'
   >
 }
 
@@ -161,6 +171,9 @@ export type InvoiceSummary = Pick<
   | 'amount_paid'
   | 'share_token'
   | 'client_email'
+  | 'client_phone'
+  | 'payment_claimed_at'
+  | 'payment_claim_note'
 > & {
   /** Payments received so far (deposits, instalments or one full payment). */
   payments: Pick<Payment, 'amount' | 'paid_on'>[]

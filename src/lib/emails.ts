@@ -7,7 +7,7 @@ import type { BusinessProfile, Invoice } from './types'
 /** The invoice fields a message to the client needs. */
 export type EmailableInvoice = Pick<
   Invoice,
-  'id' | 'status' | 'number' | 'client_name' | 'client_email' | 'currency' | 'total' | 'due_date' | 'share_token'
+  'id' | 'status' | 'number' | 'client_name' | 'client_email' | 'client_phone' | 'currency' | 'total' | 'due_date' | 'share_token'
 > & { amount_paid?: number | null }
 
 type Sender = Pick<BusinessProfile, 'business_name'>

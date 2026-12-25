@@ -1,9 +1,10 @@
 // Vector PDF version of InvoiceDocument, built with @react-pdf/renderer.
 // Loaded on demand (see lib/pdf.ts) so the PDF engine isn't in the main bundle.
+import type { ReactNode } from 'react'
 import { Document, Image, Link, Page, StyleSheet, Text, View } from '@react-pdf/renderer'
 import { formatDate, formatMoneyPdf } from '../lib/format'
 import { computeTotals, lineAmount, round2, splitDescription } from '../lib/totals'
-import { POWERED_BY, selectedPaymentLogos, type PaymentLogoKey } from '../lib/branding'
+import { paymentQr, POWERED_BY, selectedPaymentLogos, type PaymentLogoKey } from '../lib/branding'
 import { boldSegments } from '../lib/richtext'
 import type { BusinessProfile, DocData, DocMode } from '../lib/types'
 import { invoiceTheme } from '../lib/invoiceTheme'
@@ -129,6 +130,8 @@ const s = StyleSheet.create({
   footerLogo: { width: 10, height: 10, borderRadius: 2, marginHorizontal: 4 },
   logoRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', marginTop: 5, marginBottom: 1 },
   paymentLogo: { objectFit: 'contain', marginRight: 9, marginBottom: 3 },
+  qrRow: { flexDirection: 'row', alignItems: 'center', marginTop: 8 },
+  qr: { width: 120, maxHeight: 168, objectFit: 'contain', borderWidth: 1, borderColor: C.line, borderRadius: 4, padding: 4, marginRight: 9 },
 })
 
 export function InvoicePdfDocument({
@@ -152,6 +155,7 @@ export function InvoicePdfDocument({
     src: PAYMENT_LOGO_DATA[l.key],
     square: l.shape === 'square',
   }))
+  const qr = paymentQr(profile, data, owed)
   const docTitle = `${receipt ? 'Receipt' : 'Invoice'} ${data.number}`
   const theme = invoiceTheme(profile)
   const bold = theme.layout === 'bold'
@@ -307,9 +311,21 @@ export function InvoicePdfDocument({
             {data.notes ? <PdfBlock title="Notes" body={data.notes} labelColor={labelColor.color} /> : null}
             {data.terms ? <PdfBlock title="Terms" body={data.terms} labelColor={labelColor.color} /> : null}
           </View>
-          {!receipt && !paid && (profile.payment_details || paymentLogos.length > 0) ? (
+          {!receipt && !paid && (profile.payment_details || paymentLogos.length > 0 || qr) ? (
             <View style={s.blocksRight}>
-              <PdfBlock title="Payment instructions" body={profile.payment_details ?? ''} logos={paymentLogos} labelColor={labelColor.color} />
+              <PdfBlock title="Payment instructions" body={profile.payment_details ?? ''} logos={paymentLogos} labelColor={labelColor.color}>
+                {qr ? (
+                  <View style={s.qrRow}>
+                    <Image src={qr} style={s.qr} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={[s.muted, { fontSize: 8 }]}>Scan to pay</Text>
+                      <Text style={[s.bold, { color: C.ink }]}>{money(owed)}</Text>
+                      <Text style={[s.muted, { fontSize: 8, marginTop: 5 }]}>Reference</Text>
+                      <Text style={[s.bold, { color: C.ink }]}>{data.number}</Text>
+                    </View>
+                  </View>
+                ) : null}
+              </PdfBlock>
             </View>
           ) : null}
         </View>
@@ -342,11 +358,13 @@ function PdfBlock({
   body,
   logos = [],
   labelColor,
+  children,
 }: {
   title: string
   body: string
   logos?: { src: string; square: boolean }[]
   labelColor?: string
+  children?: ReactNode
 }) {
   return (
     <View style={s.block} wrap={false}>
@@ -359,6 +377,7 @@ function PdfBlock({
         </View>
       ) : null}
       {body ? <Text style={{ marginTop: 3, color: C.body }}>{rich(body)}</Text> : null}
+      {children}
     </View>
   )
 }

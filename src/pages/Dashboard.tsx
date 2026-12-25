@@ -37,6 +37,9 @@ export default function Dashboard() {
   const yearStart = `${today.slice(0, 4)}-01-01`
   const unpaid = all.filter((i) => i.status === 'unpaid')
   const overdue = unpaid.filter((i) => displayStatus(i) === 'overdue')
+  // "Client says paid" first: one look at the bank settles it. Then what's late, or else what's coming up.
+  const claimed = unpaid.filter((i) => i.payment_claimed_at)
+  const attention = [...claimed, ...(overdue.length ? overdue : unpaid).filter((i) => !i.payment_claimed_at)]
   // Every payment, deposits included, on the day it arrived.
   const paidMonth = receiptsBetween(all, monthStart, today)
   const paidYear = receiptsBetween(all, yearStart, today)
@@ -140,22 +143,24 @@ export default function Dashboard() {
           <div className="border-b border-zinc-100 px-5 py-4">
             <h2 className="font-semibold text-zinc-900">Needs attention</h2>
           </div>
-          {overdue.length === 0 && unpaid.length === 0 ? (
+          {attention.length === 0 ? (
             <p className="px-5 py-10 text-center text-sm text-zinc-500">Nothing outstanding. Nice work! 🎉</p>
           ) : (
             <InvoiceRows
-              invoices={(overdue.length ? overdue : unpaid).slice(0, 6)}
+              invoices={attention.slice(0, 6)}
               listOnly
               rowActions={(inv) => {
                 const small = 'h-8 gap-1.5 rounded-lg px-2.5 text-xs'
                 return (
                   <>
-                    <button type="button" onClick={() => setReminding(inv)} className={buttonClass('secondary', 'sm', small)}
-                      title={`Email ${inv.client_name ?? 'the client'} a reminder`}>
-                      <BellRing className="size-3.5" /> Remind
-                    </button>
+                    {!inv.payment_claimed_at && (
+                      <button type="button" onClick={() => setReminding(inv)} className={buttonClass('secondary', 'sm', small)}
+                        title={`Email ${inv.client_name ?? 'the client'} a reminder`}>
+                        <BellRing className="size-3.5" /> Remind
+                      </button>
+                    )}
                     <button type="button" onClick={() => setPaying(inv)} className={buttonClass('secondary', 'sm', cx(small, 'text-emerald-700'))}>
-                      <CheckCircle2 className="size-3.5" /> Mark paid
+                      <CheckCircle2 className="size-3.5" /> {inv.payment_claimed_at ? 'Record payment' : 'Mark paid'}
                     </button>
                   </>
                 )

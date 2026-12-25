@@ -72,7 +72,7 @@ export function DataSection() {
           <label className="flex items-center gap-2 text-sm text-zinc-600">
             <input type="checkbox" checked={includeLogo} onChange={(e) => setIncludeLogo(e.target.checked)}
               className="size-4 rounded border-zinc-300 text-indigo-600" />
-            Include logo
+            Include logo and payment QR
           </label>
           <input
             ref={backupInput}

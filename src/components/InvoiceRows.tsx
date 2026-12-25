@@ -103,6 +103,10 @@ export function InvoiceRows({ invoices, compact, listOnly, rowActions, sort, onS
     )
   }
 
+  // "Client says paid" matters more than how late it is.
+  const note = (inv: InvoiceSummary) =>
+    inv.payment_claimed_at ? <span className="font-medium text-sky-700">Client says paid</span> : dueLabel(inv)
+
   return (
     <>
       <table className={cx('hidden w-full text-sm', !listOnly && (compact ? 'xl:table' : 'md:table'))}>
@@ -161,7 +165,7 @@ export function InvoiceRows({ invoices, compact, listOnly, rowActions, sort, onS
                 <td className="py-3 pr-4">
                   <div className="flex flex-col items-start gap-0.5">
                     <StatusBadge status={displayStatus(inv)} />
-                    <span className="text-xs whitespace-nowrap text-zinc-500">{dueLabel(inv)}</span>
+                    <span className="text-xs whitespace-nowrap text-zinc-500">{note(inv)}</span>
                   </div>
                 </td>
                 <td className={cx('py-3 text-right font-medium whitespace-nowrap text-zinc-900 tabular-nums', actions ? 'pr-2' : 'pr-5')}>
@@ -215,7 +219,7 @@ export function InvoiceRows({ invoices, compact, listOnly, rowActions, sort, onS
                     <StatusBadge status={displayStatus(inv)} />
                     <span className="flex min-w-0 items-center gap-1 truncate">
                       {inv.number}
-                      {inv.recurring_id && <Repeat className="size-3 shrink-0" aria-label="Recurring" />}· {dueLabel(inv)}
+                      {inv.recurring_id && <Repeat className="size-3 shrink-0" aria-label="Recurring" />}· {note(inv)}
                     </span>
                   </div>
                 </div>

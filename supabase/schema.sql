@@ -156,9 +156,15 @@ alter table public.business_profiles
 alter table public.business_profiles
   add column if not exists invoice_accent text not null default '#4f46e5' check (invoice_accent ~ '^#[0-9a-fA-F]{6}$'),
   add column if not exists invoice_layout text not null default 'classic' check (invoice_layout in ('classic', 'bold', 'minimal'));
+-- Payment QR (e.g. DuitNow): a small image like the logo, shown beside the payment details.
+alter table public.business_profiles add column if not exists payment_qr text check (octet_length(payment_qr) <= 200000);
 -- Sum of recorded payments (kept by recompute_invoice_payment; see the payments table).
 alter table public.invoices
   add column if not exists amount_paid numeric(12, 2) not null default 0 check (amount_paid >= 0);
+-- "I've paid" on the share link (claim_payment). Only a hint for the owner: it never changes the status.
+alter table public.invoices
+  add column if not exists payment_claimed_at timestamptz,
+  add column if not exists payment_claim_note text check (char_length(payment_claim_note) <= 120);
 -- Per-client invoice defaults (null = use the business default).
 alter table public.clients
   add column if not exists default_currency text check (default_currency is null or char_length(default_currency) = 3),
@@ -288,8 +294,12 @@ alter table public.notification_outbox drop constraint if exists notification_ou
 alter table public.notification_outbox add constraint notification_outbox_kind_check check (kind in (
   'test', 'invoice_created', 'invoice_overdue', 'invoice_paid',
   'client_reminder_before', 'client_reminder_after',
-  'invoice_email', 'receipt_email', 'reminder_email'
+  'invoice_email', 'receipt_email', 'reminder_email',
+  'payment_claimed'
 ));
+
+-- Tell the owner when a client responds through a share link (Telegram if connected, otherwise email).
+alter table public.notification_settings add column if not exists notify_client_actions boolean not null default true;
 
 -- true (with auto_send): the client is emailed each invoice the schedule creates.
 alter table public.recurring_invoices add column if not exists email_client boolean not null default false;
@@ -320,6 +330,21 @@ create trigger invoices_touch before update on public.invoices
 drop trigger if exists recurring_invoices_touch on public.recurring_invoices;
 create trigger recurring_invoices_touch before update on public.recurring_invoices
   for each row execute function public.touch_updated_at();
+
+-- Any payment, or leaving 'unpaid', answers the client's "I've paid".
+create or replace function public.clear_payment_claim()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if new.status <> 'unpaid' or new.amount_paid > old.amount_paid then
+    new.payment_claimed_at := null;
+    new.payment_claim_note := null;
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists invoices_clear_claim on public.invoices;
+create trigger invoices_clear_claim before update on public.invoices
+  for each row when (old.payment_claimed_at is not null) execute function public.clear_payment_claim();
 
 -- ---------------------------------------------------------------------------
 -- Automatic invoice numbers: leave `number` blank and the next one from the
@@ -684,7 +709,7 @@ revoke all on function public.run_recurring_now(uuid) from public, anon;
 grant execute on function public.run_recurring_now(uuid) to authenticated;
 
 -- ---------------------------------------------------------------------------
--- Share links (public, read-only)
+-- Share links (public): read the invoice, and say "I've paid"
 -- ---------------------------------------------------------------------------
 
 -- One invoice (never a draft) by its share token, with just what's printed on it.
@@ -699,6 +724,7 @@ returns jsonb language sql stable security definer set search_path = '' as $$
       'discount_value', i.discount_value, 'notes', i.notes, 'terms', i.terms, 'paid_at', i.paid_at,
       'payment_method', i.payment_method, 'payment_reference', i.payment_reference,
       'amount_paid', i.amount_paid),
+    'payment_claimed', i.payment_claimed_at is not null,
     'items', coalesce((
       select jsonb_agg(jsonb_build_object('description', it.description, 'quantity', it.quantity, 'unit_price', it.unit_price)
                        order by it.position)
@@ -707,6 +733,9 @@ returns jsonb language sql stable security definer set search_path = '' as $$
       'business_name', p.business_name, 'email', p.email, 'phone', p.phone, 'website', p.website,
       'address', p.address, 'tax_id', p.tax_id, 'logo_data', p.logo_data,
       'payment_details', p.payment_details, 'payment_logos', p.payment_logos,
+      -- The bank's QR only takes the business's own currency, and only while money is owed.
+      'payment_qr', case when i.status = 'unpaid' and i.currency = p.default_currency then p.payment_qr end,
+      'default_currency', p.default_currency,
       'invoice_accent', p.invoice_accent, 'invoice_layout', p.invoice_layout))
   from public.invoices i
   left join public.business_profiles p on p.user_id = i.user_id
@@ -715,6 +744,48 @@ $$;
 
 revoke all on function public.get_shared_invoice(uuid) from public;
 grant execute on function public.get_shared_invoice(uuid) to anon, authenticated;
+
+-- Queues an alert to the owner about something a client did on a share link. Internal.
+create or replace function public.notify_owner(p_user_id uuid, p_invoice_id uuid, p_kind text, p_key text)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  s public.notification_settings;
+begin
+  select * into s from public.notification_settings where user_id = p_user_id;
+  if found and not s.notify_client_actions then
+    return;
+  end if;
+  insert into public.notification_outbox (user_id, invoice_id, kind, channel, dedupe_key)
+  values (p_user_id, p_invoice_id, p_kind, case when s.telegram_chat_id is null then 'email' else 'telegram' end, p_key)
+  on conflict (dedupe_key) do nothing;
+end $$;
+
+revoke all on function public.notify_owner(uuid, uuid, text, text) from public, anon, authenticated;
+
+-- The client says they've paid. Recorded once until the owner answers it; at most one alert a day per
+-- invoice. True when the claim is on record, false when the link doesn't lead to an unpaid invoice.
+create or replace function public.claim_payment(p_token uuid, p_reference text default null)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare
+  v_id   uuid;
+  v_user uuid;
+begin
+  update public.invoices
+     set payment_claimed_at = now(),
+         payment_claim_note = nullif(left(btrim(regexp_replace(coalesce(p_reference, ''), '\s+', ' ', 'g')), 120), '')
+   where share_token = p_token and status = 'unpaid' and payment_claimed_at is null
+  returning id, user_id into v_id, v_user;
+
+  if v_id is null then
+    return exists (select 1 from public.invoices where share_token = p_token and status = 'unpaid');
+  end if;
+  perform public.notify_owner(v_user, v_id, 'payment_claimed',
+    'claimed:' || v_id || ':' || to_char(now() at time zone 'UTC', 'YYYY-MM-DD'));
+  return true;
+end $$;
+
+revoke all on function public.claim_payment(uuid, text) from public;
+grant execute on function public.claim_payment(uuid, text) to anon, authenticated;
 
 -- ---------------------------------------------------------------------------
 -- Notifications
@@ -820,7 +891,7 @@ begin
     join public.notification_settings s on s.user_id = i.user_id
     left join public.business_profiles p on p.user_id = i.user_id
    where i.status = 'unpaid' and i.due_date is not null and coalesce(i.client_email, '') <> ''
-     and s.client_reminders
+     and s.client_reminders and i.payment_claimed_at is null
      and i.due_date - s.remind_days_before = public.local_today(p.timezone)
      and i.issue_date < public.local_today(p.timezone) -- not on the day the invoice itself goes out
   on conflict (dedupe_key) do nothing;
@@ -833,7 +904,7 @@ begin
     join public.notification_settings s on s.user_id = i.user_id
     left join public.business_profiles p on p.user_id = i.user_id
    where i.status = 'unpaid' and i.due_date is not null and coalesce(i.client_email, '') <> ''
-     and s.client_reminders
+     and s.client_reminders and i.payment_claimed_at is null
      and i.due_date + s.remind_days_after = public.local_today(p.timezone)
   on conflict (dedupe_key) do nothing;
   get diagnostics v_n = row_count;
@@ -887,9 +958,9 @@ alter table public.notification_settings enable row level security;
 alter table public.notification_outbox enable row level security;
 revoke all on public.notification_settings, public.notification_outbox from anon, authenticated;
 grant select on public.notification_settings to authenticated;
-grant insert (user_id, notify_created, notify_overdue, notify_paid, client_reminders, remind_days_before, remind_days_after)
+grant insert (user_id, notify_created, notify_overdue, notify_paid, notify_client_actions, client_reminders, remind_days_before, remind_days_after)
   on public.notification_settings to authenticated;
-grant update (notify_created, notify_overdue, notify_paid, client_reminders, remind_days_before, remind_days_after)
+grant update (notify_created, notify_overdue, notify_paid, notify_client_actions, client_reminders, remind_days_before, remind_days_after)
   on public.notification_settings to authenticated;
 
 drop policy if exists "own notification settings" on public.notification_settings;

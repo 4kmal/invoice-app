@@ -10,7 +10,7 @@ import { Button, Field, inputClass, Modal } from './ui'
 
 const PAYMENT_METHODS = ['Bank transfer', 'Cash', 'Card', 'PayPal', 'Stripe', 'Wise', 'E-wallet', 'Cheque', 'Crypto']
 
-export type PayableInvoice = Pick<Invoice, 'id' | 'number' | 'status' | 'currency' | 'total' | 'amount_paid'>
+export type PayableInvoice = Pick<Invoice, 'id' | 'number' | 'status' | 'currency' | 'total' | 'amount_paid' | 'payment_claim_note'>
 
 /**
  * Record a payment: the full balance by default, or part of it (deposit / instalment).
@@ -44,7 +44,7 @@ export function PaymentModal({
     if (!invoice) return
     setAmount(balance.toFixed(2))
     setPaidOn(todayISO())
-    setReference('')
+    setReference(invoice.payment_claim_note ?? '') // what the client gave with "I've paid"
     setError(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [invoice?.id])

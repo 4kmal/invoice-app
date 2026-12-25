@@ -1,7 +1,7 @@
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { formatDate, formatMoney } from '../lib/format'
 import { computeTotals, lineAmount, round2, splitDescription } from '../lib/totals'
-import { POWERED_BY, selectedPaymentLogos } from '../lib/branding'
+import { paymentQr, POWERED_BY, selectedPaymentLogos } from '../lib/branding'
 import { PAYMENT_LOGO_URLS } from '../lib/paymentLogoUrls'
 import { boldSegments } from '../lib/richtext'
 import type { BusinessProfile, DocData, DocMode } from '../lib/types'
@@ -97,6 +97,7 @@ export function InvoiceDocument({ data, profile, mode }: DocProps) {
     name: l.name,
     square: l.shape === 'square',
   }))
+  const qr = paymentQr(profile, data, owed)
 
   const meta: [string, string][] = receipt
     ? [
@@ -269,9 +270,22 @@ export function InvoiceDocument({ data, profile, mode }: DocProps) {
           {data.notes && <Block title="Notes" text={data.notes} labelColor={labelStyle?.color} />}
           {data.terms && <Block title="Terms" text={data.terms} labelColor={labelStyle?.color} />}
         </div>
-        {!receipt && !paid && (profile.payment_details || paymentLogos.length > 0) && (
+        {!receipt && !paid && (profile.payment_details || paymentLogos.length > 0 || qr) && (
           <div className="w-72 shrink-0">
-            <Block title="Payment instructions" text={profile.payment_details} logos={paymentLogos} labelColor={labelStyle?.color} />
+            <Block title="Payment instructions" text={profile.payment_details} logos={paymentLogos} labelColor={labelStyle?.color}>
+              {/* The bank's QR is the same every time, so the amount and reference are printed beside it. */}
+              {qr && (
+                <div className="mt-3 flex items-center gap-3">
+                  <img src={qr} alt="Payment QR code" className="max-h-56 w-40 shrink-0 rounded-md border border-zinc-200 bg-white object-contain p-1.5" />
+                  <div className="min-w-0">
+                    <p className="text-xs text-zinc-500">Scan to pay</p>
+                    <p className="font-semibold break-words text-zinc-900">{money(owed)}</p>
+                    <p className="mt-2 text-xs text-zinc-500">Reference</p>
+                    <p className="font-medium break-words text-zinc-900">{data.number || 'Auto'}</p>
+                  </div>
+                </div>
+              )}
+            </Block>
           </div>
         )}
       </div>
@@ -295,11 +309,13 @@ function Block({
   text,
   logos = [],
   labelColor,
+  children,
 }: {
   title: string
   text: string | null
   logos?: { src: string; name: string; square: boolean }[]
   labelColor?: string
+  children?: ReactNode
 }) {
   return (
     <div className="break-inside-avoid">
@@ -318,6 +334,7 @@ function Block({
           <RichText text={text} />
         </p>
       )}
+      {children}
     </div>
   )
 }

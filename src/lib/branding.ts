@@ -5,11 +5,25 @@
 // To add a logo: put a PNG in src/assets/payments/<key>.png, add an entry below, and add the
 // import to both src/lib/paymentLogoUrls.ts and src/components/InvoicePdf.tsx.
 
+import type { BusinessProfile, InvoiceStatus } from './types'
+
 /** Shown subtly in every invoice/receipt footer. */
 export const POWERED_BY = {
   name: 'EXEPERT AI',
   url: 'https://www.exepert.com',
   site: 'exepert.com',
+}
+
+/**
+ * The payment QR, when it belongs on this invoice: only while money is owed, and only in the business's own
+ * currency, which is all its bank's QR can take.
+ */
+export function paymentQr(
+  profile: Pick<BusinessProfile, 'payment_qr' | 'default_currency'>,
+  invoice: { status: InvoiceStatus; currency: string },
+  owed: number,
+): string | null {
+  return invoice.status !== 'paid' && owed > 0 && invoice.currency === profile.default_currency ? profile.payment_qr || null : null
 }
 
 export type PaymentLogoKey = 'cimb' | 'maybank' | 'rhb' | 'duitnow' | 'tng'

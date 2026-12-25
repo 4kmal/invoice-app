@@ -13,6 +13,7 @@ export const SAMPLE_PROFILE: BusinessProfile = {
   logo_data: null,
   payment_details: 'Maybank · **5141 2345 6789**\nAina Rahman Studio\nDuitNow / TNG: +60 12-345 6789',
   payment_logos: ['maybank', 'duitnow', 'tng'],
+  payment_qr: null,
   default_currency: 'MYR',
   default_tax_label: 'SST',
   default_tax_rate: 8,

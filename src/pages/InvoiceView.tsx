@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import {
-  AlertTriangle, ArrowLeft, BellRing, CheckCheck, CheckCircle2, Copy, Download, Link2, Mail, Pencil, Printer, Repeat, RotateCcw, Send, Trash2,
+  AlertTriangle, ArrowLeft, BellRing, CheckCheck, CheckCircle2, Copy, Download, HandCoins, Link2, Mail, MessageCircle, Pencil, Printer, Repeat,
+  RotateCcw, Send, Trash2,
 } from 'lucide-react'
 import {
-  clearPayments, deleteInvoice, deletePayment, docDataFromInvoice, duplicateInvoice, getInvoice, listInvoiceEmails, listPayments,
-  resetShareLink, shareUrl, updateInvoice,
+  clearPayments, deleteInvoice, deletePayment, dismissPaymentClaim, docDataFromInvoice, duplicateInvoice, getInvoice, listInvoiceEmails,
+  listPayments, resetShareLink, shareUrl, updateInvoice,
 } from '../lib/api'
 import { balanceDue, displayStatus, dueLabel, formatDate, formatMoney, todayISO, toISODate } from '../lib/format'
 import { useUndoableDelete } from '../lib/useUndoableDelete'
@@ -13,6 +14,8 @@ import { useMediaQuery } from '../lib/useMediaQuery'
 import type { ClientMessageKind } from '../lib/clientMessages'
 import { PaymentModal } from '../components/PaymentModal'
 import { SendEmailModal } from '../components/SendEmailModal'
+import { messageText } from '../lib/emails'
+import { whatsappUrl } from '../lib/whatsapp'
 import { downloadPdf, docFileName } from '../lib/pdf'
 import { errorMessage } from '../lib/supabase'
 import { useAsync } from '../lib/useAsync'
@@ -102,6 +105,9 @@ export default function InvoiceView({ id }: { id: string }) {
 
   const link = shareUrl(inv.share_token)
   const overdue = status === 'overdue'
+  const claimed = inv.status === 'unpaid' && !!inv.payment_claimed_at
+  const whatsapp = (kind: ClientMessageKind) =>
+    whatsappUrl(inv.client_phone, messageText(kind, inv, profile).body, profile.default_currency)
 
   const downloadThisPdf = () => run('pdf', () => downloadPdf(data, profile, effectiveMode))
   const duplicate = () =>
@@ -191,7 +197,7 @@ export default function InvoiceView({ id }: { id: string }) {
                   label: 'Email a reminder',
                   icon: <BellRing className="size-4" />,
                   onClick: () => setSending('reminder'),
-                  hidden: inv.status !== 'unpaid' || overdue,
+                  hidden: inv.status !== 'unpaid' || (overdue && !claimed),
                 },
                 { label: 'Download PDF', icon: <Download className="size-4" />, onClick: downloadThisPdf, hidden: wide },
                 {
@@ -215,7 +221,38 @@ export default function InvoiceView({ id }: { id: string }) {
           </div>
         </div>
 
-        {overdue && (
+        {claimed && (
+          <div role="status" className="mb-5 flex flex-col gap-3 rounded-xl bg-sky-50 p-4 ring-1 ring-sky-200 sm:flex-row sm:items-center sm:justify-between">
+            <p className="min-w-0 text-sm break-words text-sky-800">
+              <HandCoins className="mr-1.5 inline size-4 -translate-y-px" />
+              <strong className="font-semibold">{inv.client_name || 'Your client'} says they’ve paid</strong> (
+              {formatDate(toISODate(new Date(inv.payment_claimed_at!)))}
+              {inv.payment_claim_note && <>, reference {inv.payment_claim_note}</>}). Check that the money has arrived. Automatic
+              reminders are paused until you answer.
+            </p>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <Button variant="success" size="sm" onClick={() => setPayOpen(true)}>
+                <CheckCircle2 className="size-4" /> Record payment
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={busy === 'claim'}
+                onClick={() =>
+                  run('claim', async () => {
+                    await dismissPaymentClaim(inv.id)
+                    setData({ ...inv, payment_claimed_at: null, payment_claim_note: null })
+                    toast.success('Noted. The invoice stays unpaid, and your client can tell you again.')
+                  })
+                }
+              >
+                Not received
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {overdue && !claimed && (
           <div role="status" className="mb-5 flex flex-col gap-3 rounded-xl bg-red-50 p-4 ring-1 ring-red-200 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-sm text-red-800">
               <AlertTriangle className="mr-1.5 inline size-4 -translate-y-px" />
@@ -225,6 +262,9 @@ export default function InvoiceView({ id }: { id: string }) {
               <Button variant="secondary" size="sm" onClick={() => setSending('reminder')}>
                 <BellRing className="size-4" /> Send reminder
               </Button>
+              <a href={whatsapp('reminder')} target="_blank" rel="noreferrer" className={buttonClass('secondary', 'sm')}>
+                <MessageCircle className="size-4" /> WhatsApp
+              </a>
             </div>
           </div>
         )}
@@ -354,9 +394,14 @@ export default function InvoiceView({ id }: { id: string }) {
           </Button>
         </div>
         <div className="mt-5 flex items-center justify-between gap-3 border-t border-zinc-100 pt-4">
-          <a href={link} target="_blank" rel="noreferrer" className="text-sm font-medium text-indigo-600 hover:text-indigo-500">
-            Preview what your client sees
-          </a>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <a href={whatsapp(paid ? 'receipt' : 'invoice')} target="_blank" rel="noreferrer" className={buttonClass('secondary', 'sm')}>
+              <MessageCircle className="size-4" /> Send on WhatsApp
+            </a>
+            <a href={link} target="_blank" rel="noreferrer" className="text-sm font-medium text-indigo-600 hover:text-indigo-500">
+              Preview what your client sees
+            </a>
+          </div>
           <Button
             variant="ghost"
             size="sm"

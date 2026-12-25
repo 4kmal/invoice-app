@@ -4,7 +4,7 @@ import { updateProfile } from '../lib/api'
 import { PAYMENT_LOGOS } from '../lib/branding'
 import { PAYMENT_LOGO_URLS } from '../lib/paymentLogoUrls'
 import { allCurrencies, COMMON_CURRENCIES, currencyName } from '../lib/format'
-import { fileToLogoDataUrl } from '../lib/image'
+import { fileToDataUrl } from '../lib/image'
 import { errorMessage } from '../lib/supabase'
 import { authClient, authErrorMessage } from '../lib/authClient'
 import type { BusinessProfile } from '../lib/types'
@@ -30,8 +30,6 @@ export default function Settings() {
   const { user_id: _uid, ...initial } = profile
   const [form, setForm] = useState<Editable>(initial)
   const [saving, setSaving] = useState(false)
-  const [logoBusy, setLogoBusy] = useState(false)
-  const fileInput = useRef<HTMLInputElement>(null)
 
   const set = <K extends keyof Editable>(k: K, v: Editable[K]) => setForm((f) => ({ ...f, [k]: v }))
   const text = (k: keyof Editable) => ({
@@ -76,18 +74,6 @@ export default function Settings() {
     }
   }
 
-  async function onLogo(file: File | undefined) {
-    if (!file) return
-    setLogoBusy(true)
-    try {
-      set('logo_data', await fileToLogoDataUrl(file))
-    } catch (err) {
-      toast.error(errorMessage(err))
-    } finally {
-      setLogoBusy(false)
-      if (fileInput.current) fileInput.current.value = ''
-    }
-  }
 
   const currencies = allCurrencies().filter((c) => !COMMON_CURRENCIES.includes(c))
   const preview = `${form.invoice_prefix}${String(Number(form.next_invoice_number) || 1).padStart(4, '0')}`
@@ -107,31 +93,8 @@ export default function Settings() {
 
         <Section title="Business" description="Shown at the top of every invoice and receipt.">
           <div className="grid gap-4 sm:grid-cols-2">
-            <div className="sm:col-span-2">
-              <p className="mb-1.5 text-sm font-medium text-zinc-700">Logo</p>
-              <div className="flex items-center gap-4">
-                <div className="flex h-16 w-40 items-center justify-center overflow-hidden rounded-lg bg-zinc-50 ring-1 ring-zinc-200">
-                  {form.logo_data ? (
-                    <img src={form.logo_data} alt="Logo preview" className="max-h-14 max-w-36 object-contain" />
-                  ) : (
-                    <span className="text-xs text-zinc-400">No logo</span>
-                  )}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button variant="secondary" size="sm" loading={logoBusy} onClick={() => fileInput.current?.click()}>
-                    <ImagePlus className="size-4" /> {form.logo_data ? 'Replace' : 'Upload'}
-                  </Button>
-                  {form.logo_data && (
-                    <Button variant="ghost" size="sm" onClick={() => set('logo_data', null)}>
-                      <Trash2 className="size-4" /> Remove
-                    </Button>
-                  )}
-                </div>
-                <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden
-                  onChange={(e) => void onLogo(e.target.files?.[0])} />
-              </div>
-              <p className="mt-1.5 text-xs text-zinc-500">PNG with a transparent background works best. It's resized automatically.</p>
-            </div>
+            <ImagePicker className="sm:col-span-2" label="Logo" use="logo" value={form.logo_data} onChange={(v) => set('logo_data', v)}
+              hint="PNG with a transparent background works best. It's resized automatically." />
             <Field label="Business or your name">
               {(id) => <input id={id} {...text('business_name')} className={inputClass} placeholder="e.g. Pixel & Code Studio" />}
             </Field>
@@ -167,6 +130,10 @@ export default function Settings() {
             value={form.payment_logos ?? []}
             onChange={(keys) => set('payment_logos', keys)}
           />
+          <ImagePicker className="mt-5" label="Payment QR" use="qr" value={form.payment_qr} onChange={(v) => set('payment_qr', v)}
+            hint={form.payment_qr
+              ? `Scan this preview with your own banking app to check it works. It appears on unpaid ${form.default_currency} invoices, with the amount and invoice number beside it.`
+              : 'Your DuitNow QR from your banking app, or any other payment QR. Crop the picture to just the code so that it’s easy to scan.'} />
         </Section>
 
         <Section title="Invoice design" description="Colour and layout of your invoices, receipts, PDFs and share links. Saved with your settings.">
@@ -303,6 +270,69 @@ function timeZones(current: string): string[] {
     zones = ['Asia/Kuala_Lumpur', 'Asia/Singapore', 'Asia/Jakarta', 'Asia/Bangkok', 'Europe/London', 'America/New_York', 'UTC']
   }
   return zones.includes(current) ? zones : [current, ...zones]
+}
+
+/** Upload, preview and remove one of the profile's images. */
+function ImagePicker({
+  label,
+  hint,
+  use,
+  value,
+  onChange,
+  className,
+}: {
+  label: string
+  hint: string
+  use: 'logo' | 'qr'
+  value: string | null
+  onChange: (dataUrl: string | null) => void
+  className?: string
+}) {
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+
+  async function pick(file: File | undefined) {
+    if (!file) return
+    setBusy(true)
+    try {
+      onChange(await fileToDataUrl(file, use))
+    } catch (err) {
+      toast.error(errorMessage(err))
+    } finally {
+      setBusy(false)
+      if (input.current) input.current.value = ''
+    }
+  }
+
+  return (
+    <div className={className}>
+      <p className="mb-1.5 text-sm font-medium text-zinc-700">{label}</p>
+      <div className="flex items-center gap-4">
+        <div className={cx('flex w-40 items-center justify-center overflow-hidden rounded-lg ring-1 ring-zinc-200',
+          use === 'logo' ? 'h-16 bg-zinc-50' : value ? 'bg-white p-1.5' : 'h-24 bg-zinc-50')}>
+          {value ? (
+            <img src={value} alt={`${label} preview`} className={cx('object-contain', use === 'logo' ? 'max-h-14 max-w-36' : 'max-h-56 w-full')} />
+          ) : (
+            <span className="text-xs text-zinc-400">{use === 'logo' ? 'No logo' : 'No QR'}</span>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" size="sm" loading={busy} onClick={() => input.current?.click()}>
+            <ImagePlus className="size-4" /> {value ? 'Replace' : 'Upload'}
+          </Button>
+          {value && (
+            <Button variant="ghost" size="sm" onClick={() => onChange(null)}>
+              <Trash2 className="size-4" /> Remove
+            </Button>
+          )}
+        </div>
+        <input ref={input} type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden
+          onChange={(e) => void pick(e.target.files?.[0])} />
+      </div>
+      <p className="mt-1.5 text-xs text-zinc-500">{hint}</p>
+    </div>
+  )
 }
 
 /** Toggle cards for the bank / e-wallet logos shown above the payment instructions. */

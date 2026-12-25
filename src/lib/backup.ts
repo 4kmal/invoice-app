@@ -60,7 +60,7 @@ export async function buildBackup(profile: BusinessProfile, includeLogo: boolean
     app: 'invoice-app',
     version: 1,
     exported_at: new Date().toISOString(),
-    profile: { ...rest, logo_data: includeLogo ? rest.logo_data : null },
+    profile: { ...rest, logo_data: includeLogo ? rest.logo_data : null, payment_qr: includeLogo ? rest.payment_qr : null },
     clients,
     invoices,
     recurring,
@@ -129,7 +129,11 @@ export async function importBackup(
   let newProfile: BusinessProfile | null = null
   if (!profile.business_name && backup.profile.business_name) {
     const { next_invoice_number: _n, invoice_prefix: _p, ...details } = backup.profile
-    newProfile = await updateProfile(profile.user_id, { ...details, logo_data: details.logo_data ?? profile.logo_data })
+    newProfile = await updateProfile(profile.user_id, {
+      ...details,
+      logo_data: details.logo_data ?? profile.logo_data,
+      payment_qr: details.payment_qr ?? profile.payment_qr,
+    })
     result.profileRestored = true
   }
 

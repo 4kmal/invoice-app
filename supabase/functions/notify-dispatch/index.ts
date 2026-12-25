@@ -105,6 +105,7 @@ async function handle(db: SupabaseClient, job: Job): Promise<Outcome> {
   const inv = await loadInvoice(db, job.invoice_id)
   if (!inv) return { status: 'skipped', note: 'Invoice deleted' }
   if (job.kind === 'invoice_overdue' && inv.status !== 'unpaid') return { status: 'skipped', note: 'No longer unpaid' }
+  if (job.kind === 'payment_claimed' && !inv.payment_claimed_at) return { status: 'skipped', note: 'Already dealt with' }
   await telegram(s.telegram_chat_id, telegramText(job.kind, inv))
   return { status: 'sent' }
 }
@@ -120,13 +121,15 @@ type Inv = {
   total: number
   amount_paid: number | null
   client_name: string | null
+  payment_claimed_at: string | null
+  payment_claim_note: string | null
 }
 
 async function loadInvoice(db: SupabaseClient, id: string | null): Promise<Inv | null> {
   if (!id) return null
   const { data } = await db
     .from('invoices')
-    .select('id, number, status, due_date, currency, total, amount_paid, client_name')
+    .select('id, number, status, due_date, currency, total, amount_paid, client_name, payment_claimed_at, payment_claim_note')
     .eq('id', id)
     .maybeSingle()
   return (data as Inv) ?? null
@@ -158,7 +161,9 @@ function telegramText(kind: string, inv: Inv): string {
       ? `🧾 <b>${esc(inv.number)}</b> was created for ${who}: <b>${amount}</b>, due ${date(inv.due_date)}${inv.status === 'draft' ? ' (saved as a draft for you to review)' : ''}.`
       : kind === 'invoice_overdue'
         ? `⏰ <b>${esc(inv.number)}</b> is overdue: <b>${balanceText(inv)}</b> from ${who} was due ${date(inv.due_date)}.`
-        : `✅ <b>${esc(inv.number)}</b> is paid: <b>${amount}</b> from ${who}.`
+        : kind === 'payment_claimed'
+          ? `💸 ${who} says <b>${esc(inv.number)}</b> is paid: <b>${balanceText(inv)}</b>.${inv.payment_claim_note ? ` Reference: ${esc(inv.payment_claim_note)}.` : ''} Check that the money has arrived, then record the payment.`
+          : `✅ <b>${esc(inv.number)}</b> is paid: <b>${amount}</b> from ${who}.`
   return `${head}\n<a href="${link}">Open in Invoice App</a>`
 }
 

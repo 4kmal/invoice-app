@@ -1,12 +1,14 @@
-// Emails to clients: invoices, receipts and payment reminders.
+// Emails to clients: invoices, receipts and payment reminders. Also tells owners what a client did.
 //   • POST /api/email       one email, sent now by the signed-in user
-//   • sendQueuedEmails()    the cron trigger: recurring invoices and automatic reminders queued by Postgres
+//   • sendQueuedEmails()    the cron trigger: recurring invoices, automatic reminders and owner alerts,
+//                           queued by Postgres
 // Every email is a row in public.notification_outbox (channel 'email'), which is also the send log and what
 // the daily limits count. The database connection bypasses RLS, so every query here filters by user_id.
 import type { Pool } from 'pg'
 import { clientMessage, type ClientMessageKind } from '../src/lib/clientMessages'
 import { boldSegments, stripBold } from '../src/lib/richtext'
-import { EmailError, escapeHtml, sendEmail } from './email'
+import { balanceDue, formatMoney } from '../src/lib/format'
+import { actionHtml, EmailError, escapeHtml, sendEmail } from './email'
 import type { Env } from './env'
 
 type Db = Pick<Pool, 'query'>
@@ -37,6 +39,8 @@ interface Business {
   payment_details: string | null
   /** The owner's date, in their time zone. */
   today: string
+  /** Where alerts to the owner go: the address they sign in with, once confirmed. */
+  owner_email: string | null
 }
 
 interface InvoiceRow extends Business {
@@ -51,14 +55,19 @@ interface InvoiceRow extends Business {
   client_name: string | null
   client_email: string | null
   share_token: string
+  /** The client said they've paid, and the owner hasn't answered yet. */
+  claimed: boolean
+  payment_claim_note: string | null
 }
 
 async function loadInvoice(db: Db, id: string, userId: string): Promise<InvoiceRow | null> {
   const { rows } = await db.query<InvoiceRow>(
     `select i.id, i.user_id, i.number, i.status, i.due_date::text as due_date, i.currency,
             i.total::float8 as total, i.amount_paid::float8 as amount_paid,
-            i.client_name, i.client_email, i.share_token,
+            i.client_name, i.client_email, i.share_token, i.payment_claim_note,
+            i.payment_claimed_at is not null as claimed,
             p.business_name, coalesce(nullif(btrim(p.email), ''), u.email) as reply_to, p.payment_details,
+            case when u."emailVerified" then u.email end as owner_email,
             public.local_today(p.timezone)::text as today
        from public.invoices i
        join public.ba_user u on u.id = i.user_id
@@ -287,11 +296,13 @@ async function sendJob(env: Env, db: Db, job: Job): Promise<string | null> {
   const inv = job.invoice_id ? await loadInvoice(db, job.invoice_id, job.user_id) : null
   if (!inv) return 'Invoice deleted'
   if (inv.status !== 'unpaid') return 'No longer unpaid'
+  if (job.kind === 'payment_claimed') return sendClaimAlert(env, job, inv)
   const to = (job.recipient || inv.client_email || '').trim()
   if (!EMAIL.test(to)) return 'No valid client email'
 
   const reminder = job.kind !== 'invoice_email'
   if (reminder) {
+    if (inv.claimed) return 'The client says they’ve paid'
     const { rows } = await db.query(
       `select 1 from public.notification_outbox
         where invoice_id = $1 and kind = 'reminder_email' and status = 'sent' and sent_at > now() - interval '2 days' limit 1`,
@@ -303,5 +314,34 @@ async function sendJob(env: Env, db: Db, job: Job): Promise<string | null> {
   const mail = render(env, reminder ? 'reminder' : 'invoice', inv, '')
   await sendEmail(env, { from: fromHeader(env, inv.business_name), to, replyTo: inv.reply_to, ...mail, idempotencyKey: `outbox-${job.id}` })
   await db.query(`update public.notification_outbox set recipient = $2 where id = $1`, [job.id, to])
+  return null
+}
+
+/** To the owner: the client pressed "I've paid" on the share link. */
+async function sendClaimAlert(env: Env, job: Job, inv: InvoiceRow): Promise<string | null> {
+  if (!inv.claimed) return 'Already dealt with'
+  if (!inv.owner_email) return 'No confirmed owner email'
+  const who = inv.client_name?.trim() || 'Your client'
+  const mail = {
+    heading: `${who} says they’ve paid`,
+    body: [
+      `Invoice ${inv.number}, ${formatMoney(balanceDue(inv), inv.currency)}.`,
+      inv.payment_claim_note && `Their reference: ${inv.payment_claim_note}.`,
+      'Check that the money has arrived, then record the payment. Automatic reminders are paused until you do.',
+    ]
+      .filter(Boolean)
+      .join(' '),
+    cta: 'Open the invoice',
+    url: `${env.APP_URL.replace(/\/$/, '')}/invoices/${inv.id}`,
+    footnote: 'Turn these emails off in Settings → Notifications → Client responses.',
+  }
+  await sendEmail(env, {
+    from: env.EMAIL_FROM,
+    to: inv.owner_email,
+    subject: `${who} says invoice ${inv.number} is paid`,
+    html: actionHtml(mail),
+    text: `${mail.heading}\n\n${mail.body}\n\n${mail.url}\n\n${mail.footnote}`,
+    idempotencyKey: `outbox-${job.id}`,
+  })
   return null
 }

@@ -12,6 +12,7 @@ const DEFAULTS: NotificationPrefs = {
   notify_created: true,
   notify_overdue: true,
   notify_paid: false,
+  notify_client_actions: true,
   client_reminders: false,
   remind_days_before: 3,
   remind_days_after: 3,
@@ -169,6 +170,14 @@ export function NotificationsSection({ userId }: { userId: string }) {
           <Toggle label="Recurring invoice created" checked={prefs.notify_created} onChange={(v) => update({ notify_created: v })} />
           <Toggle label="Invoice becomes overdue" checked={prefs.notify_overdue} onChange={(v) => update({ notify_overdue: v })} />
           <Toggle label="Invoice marked paid" checked={prefs.notify_paid} onChange={(v) => update({ notify_paid: v })} />
+        </div>
+        <div className="mt-2">
+          <Toggle
+            label="Client responses"
+            description={`When a client presses “I’ve paid” on an invoice link. ${connected ? 'Sent to your Telegram.' : 'Emailed to you until you connect Telegram.'}`}
+            checked={prefs.notify_client_actions}
+            onChange={(v) => update({ notify_client_actions: v })}
+          />
         </div>
       </div>
 

@@ -122,7 +122,7 @@ export async function deleteClient(id: string): Promise<void> {
 // ---------------------------------------------------------------------------
 
 const SUMMARY_COLUMNS =
-  'id, number, status, issue_date, due_date, currency, total, client_id, client_name, client_company, paid_at, created_at, recurring_id, amount_paid, share_token, client_email, payments(amount, paid_on)'
+  'id, number, status, issue_date, due_date, currency, total, client_id, client_name, client_company, paid_at, created_at, recurring_id, amount_paid, share_token, client_email, client_phone, payment_claimed_at, payment_claim_note, payments(amount, paid_on)'
 
 // The invoice list can start loading as soon as we know who is signed in, alongside the profile
 // (ProfileProvider), instead of after it. The first listInvoices() call within 10 s takes that result.
@@ -316,6 +316,12 @@ export async function clearPayments(invoiceId: string): Promise<void> {
   check(e2)
 }
 
+/** "Not received": answers the client's "I've paid", so reminders go out again and they can press it again. */
+export async function dismissPaymentClaim(invoiceId: string): Promise<void> {
+  const { error } = await supabase.from('invoices').update({ payment_claimed_at: null, payment_claim_note: null }).eq('id', invoiceId)
+  check(error)
+}
+
 // ---------------------------------------------------------------------------
 // Recurring invoices
 // ---------------------------------------------------------------------------
@@ -379,6 +385,13 @@ export async function getSharedInvoice(token: string): Promise<SharedInvoice | n
   return (data as SharedInvoice | null) ?? null
 }
 
+/** Public: the client says they've paid. False when the link no longer leads to an unpaid invoice. */
+export async function claimPayment(token: string, reference: string): Promise<boolean> {
+  const { data, error } = await supabase.rpc('claim_payment', { p_token: token, p_reference: reference.trim() || null })
+  check(error)
+  return !!data
+}
+
 /** Makes the old link stop working. */
 export async function resetShareLink(invoiceId: string): Promise<string> {
   const token = crypto.randomUUID()
@@ -437,7 +450,7 @@ const PUBLIC_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? ''
 export async function getNotificationSettings(): Promise<NotificationSettings | null> {
   const { data, error } = await supabase
     .from('notification_settings')
-    .select('user_id, telegram_chat_id, notify_created, notify_overdue, notify_paid, client_reminders, remind_days_before, remind_days_after')
+    .select('user_id, telegram_chat_id, notify_created, notify_overdue, notify_paid, notify_client_actions, client_reminders, remind_days_before, remind_days_after')
     .maybeSingle()
   check(error)
   return (data as NotificationSettings) ?? null

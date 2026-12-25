@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Mail, Send, TriangleAlert } from 'lucide-react'
+import { Mail, MessageCircle, Send, TriangleAlert } from 'lucide-react'
 import { emailConfigured, markInvoicesSent, sendClientEmail } from '../lib/api'
 import type { ClientMessageKind } from '../lib/clientMessages'
 import { mailtoUrl, messageText, type EmailableInvoice } from '../lib/emails'
 import { errorMessage } from '../lib/supabase'
+import { whatsappUrl } from '../lib/whatsapp'
 import { useAuth } from '../context/AuthProvider'
 import { useLoadedProfile } from '../context/ProfileProvider'
 import { useToast } from '../context/ToastProvider'
@@ -99,7 +100,7 @@ function SendForm({ kind, doc, onClose, onSent }: SendTarget & { onClose: () => 
         {!configured && (
           <p className="flex gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 ring-1 ring-amber-200">
             <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-600" />
-            Email sending isn’t set up on this server yet. Use your own mail app below.
+            Email sending isn’t set up on this server yet. Use WhatsApp or your own mail app below.
           </p>
         )}
         <Field label="To">
@@ -129,13 +130,24 @@ function SendForm({ kind, doc, onClose, onSent }: SendTarget & { onClose: () => 
         {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         <div className="flex flex-wrap items-center gap-1 border-t border-zinc-100 pt-3">
           <a
+            href={whatsappUrl(doc.client_phone, message.body, profile.default_currency)}
+            target="_blank"
+            rel="noreferrer"
+            className={buttonClass('ghost', 'sm')}
+            onClick={() => {
+              markSent().catch((err) => toast.error(errorMessage(err)))
+            }}
+          >
+            <MessageCircle className="size-4" /> WhatsApp
+          </a>
+          <a
             href={mailtoUrl(to.trim(), message)}
             className={buttonClass('ghost', 'sm')}
             onClick={() => {
               markSent().catch((err) => toast.error(errorMessage(err)))
             }}
           >
-            <Mail className="size-4" /> Open in my mail app
+            <Mail className="size-4" /> My mail app
           </a>
           {draft && (
             <Button variant="ghost" size="sm" loading={busy === 'mark'} disabled={!!busy}

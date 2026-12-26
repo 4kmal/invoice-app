@@ -531,7 +531,7 @@ export async function deleteExpense(e: Pick<Expense, 'id' | 'receipt_path'>): Pr
 
 const receipts = () => supabase.storage.from('invoice-receipts')
 
-const EXTENSIONS: Record<string, string> = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/webp': 'webp' }
+const EXTENSIONS: Record<string, string> = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' }
 
 /** Stores a receipt (or a picture in an idea) in the user's own folder → its path. */
 export async function uploadReceipt(userId: string, file: Blob): Promise<string> {

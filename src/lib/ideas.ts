@@ -156,9 +156,15 @@ export const hasInlinePictures = (n: Note) => n.format !== 'text' && INLINE_PICT
 export const inlinePictures = (n: Note): string[] =>
   hasInlinePictures(n) ? [...n.content.matchAll(/src="(data:image\/[^"]+)"/gi)].map((m) => m[1]) : []
 
-/** Shrinks a photo and stores it → its path. */
+const MAX_PICTURE = 2 * 1024 * 1024 // the bucket's limit
+
+/** Shrinks a photo and stores it → its path. A GIF is stored as it is, because shrinking would stop it moving. */
 export const uploadPicture = async (userId: string, file: File) => {
   if (!file.type.startsWith('image/')) throw new Error('Please choose a picture.')
+  if (file.type === 'image/gif') {
+    if (file.size > MAX_PICTURE) throw new Error('That GIF is over 2 MB. Please pick a smaller one.')
+    return uploadReceipt(userId, file)
+  }
   return uploadReceipt(userId, await fileToReceipt(file))
 }
 
@@ -171,7 +177,7 @@ export async function movePictures(userId: string, card: IdeaCard): Promise<Idea
       const { body } = new DOMParser().parseFromString(note.content, 'text/html')
       for (const img of body.querySelectorAll('img[src^="data:image/"]')) {
         const blob = await (await fetch(img.getAttribute('src')!)).blob()
-        const fits = ['image/jpeg', 'image/png', 'image/webp'].includes(blob.type) && blob.size <= 2 * 1024 * 1024
+        const fits = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(blob.type) && blob.size <= MAX_PICTURE
         paths.push(await (fits ? uploadReceipt(userId, blob) : uploadPicture(userId, new File([blob], 'picture', { type: blob.type }))))
         img.remove()
       }

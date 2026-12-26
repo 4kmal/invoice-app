@@ -1379,7 +1379,7 @@ create policy "own invoice items" on public.invoice_items
 -- ---------------------------------------------------------------------------
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('invoice-receipts', 'invoice-receipts', false, 2097152, array['image/jpeg', 'image/png', 'image/webp', 'application/pdf'])
+values ('invoice-receipts', 'invoice-receipts', false, 2097152, array['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'])
 on conflict (id) do update
   set public = excluded.public, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
 

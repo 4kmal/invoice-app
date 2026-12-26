@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react'
 import { NavLink, Link, Outlet, Navigate, useLocation } from 'react-router'
 import {
-  ChartColumn, Ellipsis, FileText, LayoutDashboard, LogOut, Moon, Plus, ScrollText, Settings, Sun, Users, Wallet,
+  ChartColumn, Ellipsis, FileText, LayoutDashboard, Lightbulb, LogOut, Moon, Plus, ScrollText, Settings, Sun, Users, Wallet,
 } from 'lucide-react'
+import { useIdeaBank } from '../lib/useIdeaBank'
 import { useAuth, wasSignedIn } from '../context/AuthProvider'
 import { useProfile } from '../context/ProfileProvider'
 import { useTheme } from '../context/ThemeProvider'
@@ -16,12 +17,13 @@ const QUOTES = { to: '/quotes', label: 'Quotes', icon: ScrollText, end: false }
 const CLIENTS = { to: '/clients', label: 'Clients', icon: Users, end: false }
 const EXPENSES = { to: '/expenses', label: 'Expenses', icon: Wallet, end: false }
 const INSIGHTS = { to: '/insights', label: 'Insights', icon: ChartColumn, end: false }
+const IDEAS = { to: '/ideas', label: 'Ideas', icon: Lightbulb, end: false }
 const SETTINGS = { to: '/settings', label: 'Settings', icon: Settings, end: false }
 
-const SIDEBAR = [DASHBOARD, INVOICES, QUOTES, EXPENSES, CLIENTS, INSIGHTS, SETTINGS]
+const SIDEBAR = [DASHBOARD, INVOICES, QUOTES, EXPENSES, CLIENTS, INSIGHTS, IDEAS, SETTINGS]
 /** Phones fit five tabs; the rest is behind the fifth, "More" (pages/More.tsx). */
 const TABS = [DASHBOARD, INVOICES, CLIENTS, INSIGHTS, { to: '/more', label: 'More', icon: Ellipsis, end: false }]
-const UNDER_MORE = ['/more', '/quotes', '/expenses', '/recurring', '/settings']
+const UNDER_MORE = ['/more', '/quotes', '/expenses', '/recurring', '/ideas', '/settings']
 
 export function Logo({ className }: { className?: string }) {
   return (
@@ -76,6 +78,7 @@ export function AppLayout({ signedOutHome }: { signedOutHome?: ReactNode }) {
 /** Sidebar on desktop, top bar + bottom tabs on phones. Without `email` (still loading) the account area is a placeholder. */
 function Shell({ email, onSignOut, children }: { email?: string; onSignOut?: () => void; children: ReactNode }) {
   const { pathname } = useLocation()
+  const ideas = useIdeaBank()
   const underMore = UNDER_MORE.some((p) => pathname.startsWith(p))
   return (
     <div className="min-h-dvh bg-zinc-50 print:bg-white">
@@ -89,7 +92,7 @@ function Shell({ email, onSignOut, children }: { email?: string; onSignOut?: () 
           <Plus className="size-4" /> New invoice
         </Link>
         <nav className="mt-6 flex flex-1 flex-col gap-1">
-          {SIDEBAR.map(({ to, label, icon: Icon, end }) => (
+          {SIDEBAR.filter((p) => p !== IDEAS || ideas).map(({ to, label, icon: Icon, end }) => (
             <NavLink
               key={to}
               to={to}

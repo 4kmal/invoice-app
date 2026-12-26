@@ -1,6 +1,6 @@
 import { Link, useNavigate } from 'react-router'
 import {
-  AlertTriangle, ArrowRight, BellRing, Building2, CheckCircle2, CircleCheck, CircleDollarSign, Clock, FilePlus2, FileText, PiggyBank, Target, TrendingUp,
+  AlertTriangle, ArrowRight, BellRing, Building2, CheckCircle2, CircleCheck, CircleDollarSign, Clock, FilePlus2, FileText, Lightbulb, PiggyBank, Target, TrendingUp,
 } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { convertQuote, listExpenses, listInvoices, listQuotesToInvoice } from '../lib/api'
@@ -8,15 +8,17 @@ import { goalProgress, receiptsBetween, taxReserve } from '../lib/analytics'
 import { displayStatus, formatMoney, formatMoneyWhole, parseISODate, sumByCurrency, sumOwedByCurrency, todayISO } from '../lib/format'
 import { VIZ } from '../lib/viz'
 import { errorMessage } from '../lib/supabase'
+import type { DueIdea } from '../lib/ideas'
 import type { BusinessProfile, Expense, InvoiceSummary, QuoteSummary } from '../lib/types'
 import { useAsync } from '../lib/useAsync'
+import { useIdeaBank } from '../lib/useIdeaBank'
 import { useLoadedProfile } from '../context/ProfileProvider'
 import { useToast } from '../context/ToastProvider'
 import { InvoiceRows } from '../components/InvoiceRows'
 import { useHiddenIds } from '../lib/useUndoableDelete'
 import { PaymentModal } from '../components/PaymentModal'
 import { SendEmailModal } from '../components/SendEmailModal'
-import { Button, buttonClass, Card, cx, EmptyState, ErrorBox, PageHeader, StatSkeleton, StatusBadge } from '../components/ui'
+import { Button, buttonClass, Card, cx, EmptyState, ErrorBox, PageHeader, StatSkeleton, StatusBadge, Tick } from '../components/ui'
 
 function greeting(): string {
   const h = new Date().getHours()
@@ -29,6 +31,8 @@ export default function Dashboard() {
   // Extras: if one fails, the rest still shows.
   const quotesQ = useAsync(listQuotesToInvoice, [])
   const expensesQ = useAsync(() => listExpenses(`${todayISO().slice(0, 4)}-01-01`), [])
+  const hasIdeas = useIdeaBank()
+  const ideasQ = useAsync(async () => (hasIdeas ? (await import('../lib/ideas')).listDueIdeas(todayISO()) : []), [hasIdeas])
   const hidden = useHiddenIds()
   const [paying, setPaying] = useState<InvoiceSummary | null>(null)
   const [reminding, setReminding] = useState<InvoiceSummary | null>(null)
@@ -49,6 +53,7 @@ export default function Dashboard() {
   // Every payment, deposits included, on the day it arrived.
   const paidMonth = receiptsBetween(all, monthStart, today)
   const paidYear = receiptsBetween(all, yearStart, today)
+  const dueIdeas = ideasQ.data ?? []
   const drafts = all.filter((i) => i.status === 'draft')
 
   return (
@@ -150,8 +155,9 @@ export default function Dashboard() {
             <h2 className="font-semibold text-zinc-900">Needs attention</h2>
           </div>
           <AcceptedQuotes quotes={toInvoice} />
+          <DueIdeas ideas={dueIdeas} onChange={ideasQ.setData} />
           {attention.length === 0 ? (
-            toInvoice.length === 0 && <p className="px-5 py-10 text-center text-sm text-zinc-500">Nothing outstanding. Nice work! 🎉</p>
+            toInvoice.length === 0 && dueIdeas.length === 0 && <p className="px-5 py-10 text-center text-sm text-zinc-500">Nothing outstanding. Nice work! 🎉</p>
           ) : (
             <InvoiceRows
               invoices={attention.slice(0, 6)}
@@ -235,6 +241,49 @@ function AcceptedQuotes({ quotes }: { quotes: QuoteSummary[] }) {
           </div>
         </li>
       ))}
+    </ul>
+  )
+}
+
+/** Notes from the idea bank whose date has come. */
+function DueIdeas({ ideas, onChange }: { ideas: DueIdea[]; onChange: (ideas: DueIdea[]) => void }) {
+  const toast = useToast()
+  if (ideas.length === 0) return null
+
+  async function done(idea: DueIdea) {
+    onChange(ideas.filter((i) => i !== idea))
+    try {
+      const { changeNotes, patchNote } = await import('../lib/ideas')
+      await changeNotes(idea.card, patchNote(idea.note.id, { completed: true }))
+      toast.success('Done. Nice work!')
+    } catch (err) {
+      onChange(ideas)
+      toast.error(`Couldn’t save: ${errorMessage(err)}`)
+    }
+  }
+
+  return (
+    <ul className="divide-y divide-zinc-100 border-b border-zinc-100">
+      {ideas.slice(0, 5).map((idea) => (
+        <li key={`${idea.card.id}/${idea.note.id}`} className="flex items-start gap-3 px-4 py-3">
+          <Tick checked={false} label={`Done: ${idea.text.slice(0, 80)}`} onChange={() => void done(idea)} />
+          <Link to={`/ideas?${new URLSearchParams({ tab: idea.card.type, card: idea.card.id })}`} className="min-w-0 flex-1">
+            <p className="truncate text-sm font-medium text-zinc-900">{idea.text}</p>
+            <p className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-zinc-500">
+              <Lightbulb className="size-3 shrink-0" />
+              <span className="truncate">{idea.card.title}</span>
+              <span className={cx('shrink-0 font-medium', idea.late ? 'text-red-700' : 'text-amber-700')}>· {idea.when}</span>
+            </p>
+          </Link>
+        </li>
+      ))}
+      {ideas.length > 5 && (
+        <li>
+          <Link to="/ideas" className="block px-4 py-2.5 text-sm font-medium text-indigo-600 hover:text-indigo-500">
+            {ideas.length - 5} more in Ideas
+          </Link>
+        </li>
+      )}
     </ul>
   )
 }

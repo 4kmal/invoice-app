@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { ArrowLeft, Eye, History, Plus, Trash2 } from 'lucide-react'
 import { serializeDraft, useDraftAutosave } from '../lib/useDraftAutosave'
 import { MOD_LABEL, useHotkeys } from '../lib/useHotkeys'
@@ -168,12 +168,16 @@ export default function InvoiceEditor({ id, kind = 'invoice' }: { id?: string; k
   const navigate = useNavigate()
   const toast = useToast()
   const [params] = useSearchParams()
+  // "Start a quote" on an idea (pages/Ideas.tsx) brings its notes along as line items.
+  const lines = (useLocation().state as { lines?: string[] } | null)?.lines ?? []
   const { user } = useAuth()
   const clientsQ = useAsync(listClients, [])
   const itemHistoryQ = useAsync(listItemHistory, [])
 
   const [form, setForm] = useState<FormState | null>(() => (isNew ? blankForm(profile, kind) : null))
-  const [items, setItems] = useState<ItemRow[]>(() => (isNew ? [newRow()] : []))
+  const [items, setItems] = useState<ItemRow[]>(() =>
+    !isNew ? [] : lines.length ? lines.map((description) => newRow({ description })) : [newRow()],
+  )
   const [loadError, setLoadError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [saveToBook, setSaveToBook] = useState(true)

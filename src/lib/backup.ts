@@ -1,9 +1,11 @@
 // Full-account backup (JSON) and restore, plus client CSV export/import.
 // Import only ever adds: nothing that exists is changed or removed.
 import { addPayments, listClients, listExpenses, listInvoices, listQuotes, listRecurring, saveClient, saveInvoice, saveRecurring, updateProfile } from './api'
-import { downloadCsv, parseCsv } from './csv'
+import { downloadCsv, downloadFile, parseCsv } from './csv'
 import { supabase } from './supabase'
 import { todayISO } from './format'
+import type { IdeaBank } from './ideas'
+import { hasIdeaBank } from './useIdeaBank'
 import type { BusinessProfile, Client, ClientInput, Expense, Invoice, LineItem, Payment, Quote, RecurringTemplate } from './types'
 
 export interface BackupInvoice extends Invoice {
@@ -23,26 +25,20 @@ export interface BackupFile {
   quotes?: Quote[]
   /** Missing in backups made before expenses existed. Receipt files are never included. */
   expenses?: Expense[]
+  /** Only from an account with an idea bank. Pictures are never included. */
+  ideas?: IdeaBank
 }
 
 /** The same purchase, for skipping what a restore already added. */
 const expenseKey = (e: Expense) => JSON.stringify([e.spent_on, Number(e.amount), e.currency, e.category, e.vendor, e.note])
-
-function download(filename: string, content: string, type: string) {
-  const url = URL.createObjectURL(new Blob([content], { type }))
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
 
 // ---------------------------------------------------------------------------
 // Export
 // ---------------------------------------------------------------------------
 
 export async function buildBackup(profile: BusinessProfile, includeLogo: boolean): Promise<BackupFile> {
-  const [clients, recurring, expenses, invRes, quoteRes] = await Promise.all([
+  const [ideas, clients, recurring, expenses, invRes, quoteRes] = await Promise.all([
+    hasIdeaBank(profile.user_id).then(async (has) => (has ? (await import('./ideas')).ideasForBackup() : undefined)),
     listClients(),
     listRecurring(),
     listExpenses(),
@@ -76,12 +72,13 @@ export async function buildBackup(profile: BusinessProfile, includeLogo: boolean
     recurring,
     quotes: (quoteRes.data ?? []) as Quote[],
     expenses: expenses.map((e) => ({ ...e, receipt_path: null })),
+    ideas,
   }
 }
 
 export async function downloadBackup(profile: BusinessProfile, includeLogo: boolean): Promise<BackupFile> {
   const backup = await buildBackup(profile, includeLogo)
-  download(`invoice-app-backup-${todayISO()}.json`, JSON.stringify(backup, null, 2), 'application/json')
+  downloadFile(`invoice-app-backup-${todayISO()}.json`, JSON.stringify(backup, null, 2), 'application/json')
   return backup
 }
 
@@ -100,7 +97,8 @@ export function parseBackup(text: string): BackupFile {
   const b = data as Partial<BackupFile>
   if (!b || b.app !== 'invoice-app') throw new Error("This isn't an Invoice App backup file.")
   if (b.version !== 1) throw new Error(`This backup is from a newer version (${String(b.version)}). Update the app and try again.`)
-  if (!Array.isArray(b.clients) || !Array.isArray(b.invoices) || !Array.isArray(b.recurring) || !b.profile) {
+  if (!Array.isArray(b.clients) || !Array.isArray(b.invoices) || !Array.isArray(b.recurring) || !b.profile
+    || (b.ideas && (!Array.isArray(b.ideas.tabs) || !Array.isArray(b.ideas.cards)))) {
     throw new Error('This backup file is incomplete.')
   }
   return b as BackupFile
@@ -113,6 +111,7 @@ export interface ImportResult {
   recurringAdded: number
   quotesAdded: number
   expensesAdded: number
+  ideasAdded: number
   profileRestored: boolean
   skipped: string[]
 }
@@ -134,10 +133,11 @@ export async function importBackup(
   profile: BusinessProfile,
   onProgress?: (done: number, total: number) => void,
 ): Promise<{ result: ImportResult; profile: BusinessProfile | null }> {
-  const result: ImportResult = { clientsAdded: 0, clientsMatched: 0, invoicesAdded: 0, recurringAdded: 0, quotesAdded: 0, expensesAdded: 0, profileRestored: false, skipped: [] }
+  const result: ImportResult = { clientsAdded: 0, clientsMatched: 0, invoicesAdded: 0, recurringAdded: 0, quotesAdded: 0, expensesAdded: 0, ideasAdded: 0, profileRestored: false, skipped: [] }
   const quotes = backup.quotes ?? []
   const expenses = backup.expenses ?? []
-  const total = backup.clients.length + backup.invoices.length + backup.recurring.length + quotes.length + expenses.length
+  const ideas = backup.ideas?.cards.length ?? 0
+  const total = backup.clients.length + backup.invoices.length + backup.recurring.length + quotes.length + expenses.length + ideas
   let done = 0
   const tick = () => onProgress?.(++done, total)
 
@@ -289,6 +289,15 @@ export async function importBackup(
     } catch (err) {
       result.skipped.push(`Recurring “${r.name || r.client_name}”: ${(err as Error).message}`)
     }
+  }
+
+  // Ideas
+  if (backup.ideas) {
+    if (await hasIdeaBank(profile.user_id)) {
+      const { added, skipped } = await (await import('./ideas')).importIdeas(backup.ideas, tick)
+      result.ideasAdded = added
+      result.skipped.push(...skipped)
+    } else if (ideas) result.skipped.push(`${ideas} idea card${ideas === 1 ? '' : 's'}: this account has no idea bank.`)
   }
 
   return { result, profile: newProfile }

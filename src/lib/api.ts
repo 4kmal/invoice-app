@@ -31,7 +31,7 @@ import type {
 
 type DbError = { message: string; code?: string; details?: string | null } | null
 
-function check(error: DbError): void {
+export function check(error: DbError): void {
   if (!error) return
   if (error.code === '23505' && /recurring/.test(`${error.message} ${error.details ?? ''}`)) {
     throw new Error("That month's invoice already exists for this recurring schedule.")
@@ -531,11 +531,13 @@ export async function deleteExpense(e: Pick<Expense, 'id' | 'receipt_path'>): Pr
 
 const receipts = () => supabase.storage.from('invoice-receipts')
 
-/** Stores a receipt in the user's own folder → its path. */
+const EXTENSIONS: Record<string, string> = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/webp': 'webp' }
+
+/** Stores a receipt (or a picture in an idea) in the user's own folder → its path. */
 export async function uploadReceipt(userId: string, file: Blob): Promise<string> {
-  const path = `${userId}/${crypto.randomUUID()}.${file.type === 'application/pdf' ? 'pdf' : 'jpg'}`
+  const path = `${userId}/${crypto.randomUUID()}.${EXTENSIONS[file.type] ?? 'jpg'}`
   const { error } = await receipts().upload(path, file, { contentType: file.type })
-  if (error) throw new Error(`The receipt couldn’t be uploaded: ${error.message}`)
+  if (error) throw new Error(`The file couldn’t be uploaded: ${error.message}`)
   return path
 }
 
@@ -544,10 +546,10 @@ export async function deleteReceipt(path: string): Promise<void> {
   await receipts().remove([path]).catch(() => {})
 }
 
-/** A link to a private receipt that works for five minutes. */
-export async function receiptUrl(path: string): Promise<string> {
-  const { data, error } = await receipts().createSignedUrl(path, 300)
-  if (error) throw new Error(`The receipt couldn’t be opened: ${error.message}`)
+/** A link to a private file that works for five minutes (or `seconds`). */
+export async function receiptUrl(path: string, seconds = 300): Promise<string> {
+  const { data, error } = await receipts().createSignedUrl(path, seconds)
+  if (error) throw new Error(`The file couldn’t be opened: ${error.message}`)
   return data.signedUrl
 }
 

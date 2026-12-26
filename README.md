@@ -24,6 +24,8 @@ Quotes, invoices and receipts for freelance work. Quote a price, send the invoic
 - **Lists:** sortable columns, multi-select (mark sent / mark paid / export / delete), per-row quick actions, Undo on delete
 - **Invoice design:** accent colour and Classic / Bold / Minimal layouts for the page, PDF and share link
 - **Backup:** full JSON backup and restore (adds, never overwrites; receipt files are not in it), clients CSV export/import
+- **Ideas (optional, owner only):** tabs of cards with notes, links, pictures and due dates; turn a card into a quote.
+  Hidden unless [set up](#ideas-optional)
 - **CSV export**, bold text (`**like this**`), payment logos (CIMB, Maybank, RHB, DuitNow, TNG eWallet)
 - **Your branding:** logo, business details and bank/payment info on every invoice
 - **Accounts:** Better Auth on the app's own domain: email + password (with email confirmation and reset) and "Continue with Google";
@@ -67,6 +69,20 @@ and the `save_invoice` function. It is safe to re-run. To set up a new project, 
 Receipt files are in the private Storage bucket `invoice-receipts` (created by `schema.sql`): one folder per user id, 2 MB
 per file, 500 files per user. Deleting a user removes their rows, but not these files: delete the folder named after their id
 in **Supabase → Storage** too.
+
+### Ideas (optional)
+
+The **Ideas** page belongs to one person. It uses two tables that are not in `schema.sql`, so a new project simply doesn't
+have the page:
+
+| Table | Purpose |
+| --- | --- |
+| `tabcard` | the tabs, in order |
+| `ideas` | the cards; each card's notes are JSON in the card |
+
+[`supabase/migrations/ideas.sql`](supabase/migrations/ideas.sql) updates an existing idea bank with those tables: it backs
+them up first, locks them to the project's only `auth.users` account with Row Level Security, and is safe to re-run. The app
+shows the page to whoever the database returns tabs to. Pictures go in the same private bucket as receipts.
 
 Free-tier friendly: logos and QR codes are resized in the browser (≤ 200 KB), receipt photos are shrunk to a few hundred KB,
 and text fields have length limits.

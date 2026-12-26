@@ -17,8 +17,11 @@ export function toCsv(rows: Cell[][]): string {
 
 /** Triggers a download of the rows as a UTF-8 CSV (with BOM so Excel reads accents/symbols correctly). */
 export function downloadCsv(filename: string, rows: Cell[][]): void {
-  const blob = new Blob(['﻿' + toCsv(rows)], { type: 'text/csv;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
+  downloadFile(filename, '﻿' + toCsv(rows), 'text/csv;charset=utf-8')
+}
+
+export function downloadFile(filename: string, content: string, type: string): void {
+  const url = URL.createObjectURL(new Blob([content], { type }))
   const a = document.createElement('a')
   a.href = url
   a.download = filename

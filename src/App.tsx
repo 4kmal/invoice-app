@@ -26,6 +26,8 @@ import { PageLoader } from './components/ui'
 
 // Charts (Recharts) load only when Insights is opened.
 const Insights = lazy(() => import('./pages/Insights'))
+// Only for whoever has an idea bank, so nobody else downloads it.
+const Ideas = lazy(() => import('./pages/Ideas'))
 
 // Keyed by id so moving between invoices (or new → edit) starts with fresh state.
 function EditorRoute({ kind = 'invoice' }: { kind?: 'invoice' | 'quote' }) {
@@ -72,6 +74,14 @@ export default function App() {
                     element={
                       <Suspense fallback={<PageLoader />}>
                         <Insights />
+                      </Suspense>
+                    }
+                  />
+                  <Route
+                    path="ideas"
+                    element={
+                      <Suspense fallback={<PageLoader />}>
+                        <Ideas />
                       </Suspense>
                     }
                   />

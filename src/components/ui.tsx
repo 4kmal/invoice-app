@@ -203,6 +203,16 @@ export function Field({ label, hint, className, children }: FieldProps) {
   )
 }
 
+/** A checkbox to tick something off. `label` is for screen readers. */
+export function Tick({ checked, label, onChange }: { checked: boolean; label: string; onChange: (done: boolean) => void }) {
+  return (
+    <label className={cx('relative mt-0.5 flex size-4 shrink-0 cursor-pointer', touchTarget)}>
+      <input type="checkbox" checked={checked} aria-label={label} onChange={(e) => onChange(e.target.checked)}
+        className={cx('size-4 cursor-pointer rounded accent-indigo-600', focusRing)} />
+    </label>
+  )
+}
+
 /** A labelled on/off switch row. */
 export function Toggle({
   label,

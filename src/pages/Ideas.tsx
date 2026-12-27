@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router'
 import {
-  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Download, FileSpreadsheet, FolderPlus, Image, Lightbulb, Pencil, Plus, ScrollText, Search, Trash2,
+  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Download, FileSpreadsheet, FolderPlus, Image, LayoutGrid, Lightbulb, Pencil, Plus, Rows3, ScrollText,
+  Search, Trash2,
 } from 'lucide-react'
 import { downloadCsv, downloadFile } from '../lib/csv'
 import { todayISO } from '../lib/format'
@@ -15,7 +16,7 @@ import { useIdeas } from '../lib/useIdeas'
 import { useHiddenIds, useUndoableDelete } from '../lib/useUndoableDelete'
 import { useLoadedProfile } from '../context/ProfileProvider'
 import { useToast } from '../context/ToastProvider'
-import { CardSelect, IdeaCardModal, NoteBadges, noteKey } from '../components/IdeaCardModal'
+import { cardAnchor, CardSelect, IdeaCardFull, IdeaCardModal, NoteBadges, noteKey } from '../components/IdeaCardModal'
 import { IDEA_ICONS, IdeaIcon, iconName } from '../components/ideaIcons'
 import {
   Button, Card, cx, EmptyState, ErrorBox, Field, focusRing, focusRingInset, inputClass, ListSkeleton, Menu, Modal, PageHeader, RichTextarea, Tick,
@@ -29,6 +30,33 @@ export default function Ideas() {
   const has = useIdeaBank()
   if (has === false) return <Navigate to="/" replace />
   return has ? <IdeaBankPage /> : <ListSkeleton />
+}
+
+type View = 'grid' | 'full'
+const VIEWS = [
+  { view: 'grid', label: 'Grid', icon: LayoutGrid },
+  { view: 'full', label: 'Full notes', icon: Rows3 },
+] as const
+const VIEW_KEY = 'idea-bank-view'
+
+/** Remembered on this device. */
+function useView() {
+  const [view, setView] = useState<View>(() => {
+    try {
+      return localStorage.getItem(VIEW_KEY) === 'full' ? 'full' : 'grid'
+    } catch {
+      return 'grid'
+    }
+  })
+  const change = (next: View) => {
+    setView(next)
+    try {
+      localStorage.setItem(VIEW_KEY, next)
+    } catch {
+      /* storage unavailable: it still applies until you leave the page */
+    }
+  }
+  return [view, change] as const
 }
 
 type Dialog = { kind: 'card'; card: IdeaCard | null } | { kind: 'tab'; tab: string | null } | null
@@ -45,6 +73,15 @@ function IdeaBankPage() {
   const [query, setQuery] = useState('')
   const [dialog, setDialog] = useState<Dialog>(null)
   const [focusAdd, setFocusAdd] = useState(false)
+  const focused = useCallback(() => setFocusAdd(false), [])
+  const [view, setView] = useView()
+  const full = view === 'full'
+
+  // The old idea bank's navy, in dark mode (index.css). On <html>, so the frame and the dialogs match.
+  useLayoutEffect(() => {
+    document.documentElement.classList.add('navy')
+    return () => document.documentElement.classList.remove('navy')
+  }, [])
 
   // Going back takes a moment: a double tap on Close must not go back twice.
   const closing = useRef(false)
@@ -60,6 +97,14 @@ function IdeaBankPage() {
   }, [params, setParams])
 
   const cards = useMemo(() => (bank?.cards ?? []).filter((c) => !hidden.has(c.id)), [bank, hidden])
+
+  // With every note on the page there's nothing to open: go to the card instead.
+  const goTo = full && bank ? params.get('card') : null
+  useEffect(() => {
+    if (!goTo) return
+    document.getElementById(cardAnchor(goTo))?.scrollIntoView({ block: 'start' })
+    setParams((p) => { p.delete('card'); return p }, { replace: true })
+  }, [goTo, setParams])
 
   if (error) return <ErrorBox message={error} onRetry={reload} />
   if (!bank) return <ListSkeleton />
@@ -148,11 +193,20 @@ function IdeaBankPage() {
   ]
 
   const newCard = <Button onClick={() => setDialog({ kind: 'card', card: null })}><Plus className="size-4" /> New card</Button>
-  const tile = (c: IdeaCard, inSearch = false) => (
+  const tile = (c: IdeaCard, inSearch = false) => full ? (
+    <IdeaCardFull key={c.id} card={c} bank={{ ...bank, cards }} userId={userId} menu={cardMenu(c)} changeNotes={changeNotes}
+      match={inSearch ? (n) => matches(noteText(n)) : undefined}
+      onEdit={() => setDialog({ kind: 'card', card: c })}
+      focus={focusAdd && c === onTab[0]} onFocused={focused} />
+  ) : (
     <CardTile key={c.id} card={c} hidden={hidden} menu={cardMenu(c)} tabName={inSearch ? tabLabel(c.type) : undefined}
       match={inSearch ? (n) => matches(noteText(n)) : undefined}
       onOpen={() => openCard(c)}
       onTick={(n, completed) => attempt(changeNotes(c.id, patchNote(n.id, { completed })))} />
+  )
+
+  const list = (shown: IdeaCard[], inSearch = false) => (
+    <ul className={full ? 'space-y-5' : 'grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-3'}>{shown.map((c) => tile(c, inSearch))}</ul>
   )
 
   return (
@@ -164,7 +218,7 @@ function IdeaBankPage() {
       />
 
       <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+        <div className="-mx-4 min-w-0 overflow-x-auto px-4 sm:mx-0 sm:px-0">
           <div className="inline-flex gap-1 rounded-lg bg-zinc-100 p-1">
             {tabs.map((t) => (
               <button
@@ -172,10 +226,7 @@ function IdeaBankPage() {
                 type="button"
                 onClick={() => { setQuery(''); showTab(t.type) }}
                 aria-pressed={!found && t.type === tab}
-                className={cx(
-                  'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap transition-colors pointer-coarse:min-h-9', focusRingInset,
-                  !found && t.type === tab ? 'bg-surface text-zinc-900 shadow-sm dark:bg-zinc-300' : 'text-zinc-600 hover:text-zinc-900',
-                )}
+                className={cx(segment, !found && t.type === tab ? segmentOn : segmentOff)}
               >
                 {tabLabel(t.type)}
                 <span className="text-xs text-zinc-400 tabular-nums">{cardsOn(cards, t.type).length}</span>
@@ -183,10 +234,20 @@ function IdeaBankPage() {
             ))}
           </div>
         </div>
-        <div className="relative lg:w-72 lg:shrink-0">
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-zinc-400" />
-          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search all ideas…"
-            className={cx(inputClass, 'pl-9')} aria-label="Search all ideas" data-search />
+        <div className="flex items-center gap-2 lg:shrink-0">
+          <div className="relative flex-1 lg:w-60 lg:flex-none">
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-zinc-400" />
+            <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search all ideas…"
+              className={cx(inputClass, 'pl-9')} aria-label="Search all ideas" data-search />
+          </div>
+          <div role="group" aria-label="View" className="flex shrink-0 gap-1 rounded-lg bg-zinc-100 p-1">
+            {VIEWS.map(({ view: v, label, icon: Icon }) => (
+              <button key={v} type="button" onClick={() => setView(v)} aria-pressed={view === v} aria-label={label} title={label}
+                className={cx(segment, view === v ? segmentOn : segmentOff)}>
+                <Icon className="size-4" /> <span className="hidden sm:inline lg:hidden xl:inline">{label}</span>
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -203,7 +264,7 @@ function IdeaBankPage() {
               action={<Button variant="secondary" onClick={() => setQuery('')}>Clear search</Button>} />
           </Card>
         ) : (
-          <Grid>{found.map((c) => tile(c, true))}</Grid>
+          list(found, true)
         )
       ) : onTab.length === 0 ? (
         <Card>
@@ -211,17 +272,20 @@ function IdeaBankPage() {
         </Card>
       ) : (
         <>
-          <QuickAdd key={tab} bank={{ ...bank, cards }} first={onTab[0].id} focus={focusAdd} onFocused={() => setFocusAdd(false)}
-            onAdd={async (cardId, text) => {
-              await changeNotes(cardId, addNote(newNote(text)))
-              const c = cards.find((x) => x.id === cardId)!
-              toast.success(`Added to “${c.title}”.`, { action: { label: 'Open', onClick: () => openCard(c) } })
-            }} />
-          <Grid>{onTab.map((c) => tile(c))}</Grid>
+          {/* In full, every card has its own box. */}
+          {!full && (
+            <QuickAdd key={tab} bank={{ ...bank, cards }} first={onTab[0].id} focus={focusAdd} onFocused={focused}
+              onAdd={async (cardId, text) => {
+                await changeNotes(cardId, addNote(newNote(text)))
+                const c = cards.find((x) => x.id === cardId)!
+                toast.success(`Added to “${c.title}”.`, { action: { label: 'Open', onClick: () => openCard(c) } })
+              }} />
+          )}
+          {list(onTab)}
         </>
       )}
 
-      {opened && !dialog && (
+      {opened && !dialog && !full && (
         <IdeaCardModal key={opened.id} card={opened} bank={{ ...bank, cards }} userId={userId} menu={cardMenu(opened)} changeNotes={changeNotes} onClose={closeCard} />
       )}
       {dialog?.kind === 'card' && (
@@ -262,7 +326,9 @@ function IdeaBankPage() {
   )
 }
 
-const Grid = ({ children }: { children: React.ReactNode }) => <ul className="grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-3">{children}</ul>
+const segment = cx('flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap transition-colors pointer-coarse:min-h-9', focusRingInset)
+const segmentOn = 'bg-surface text-zinc-900 shadow-sm dark:bg-zinc-300'
+const segmentOff = 'text-zinc-600 hover:text-zinc-900'
 
 function CardTile({
   card,

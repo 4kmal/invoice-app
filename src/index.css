@@ -80,6 +80,22 @@
   --viz-ink2: #c4c4cc;
 }
 
+/* The Ideas page in dark mode: the navy of the idea bank it replaced (pages/Ideas.tsx sets the class). */
+.dark.navy {
+  --color-surface: #020817;
+  --color-zinc-50: #020817;
+  --color-zinc-100: #1e293b;
+  --color-zinc-200: #263348;
+  --color-zinc-300: #3b4a63;
+  --color-zinc-400: #7587a2;
+  --color-zinc-500: #94a3b8;
+  --color-zinc-600: #aab8cb;
+  --color-zinc-700: #cbd5e1;
+  --color-zinc-800: #e2e8f0;
+  --color-zinc-900: #f8fafc;
+  --color-zinc-950: #ffffff;
+}
+
 /* Indigo text needs to be lighter on dark backgrounds (bg-indigo-600 buttons keep their colour). */
 .dark .text-indigo-600,
 .dark .text-indigo-500 {

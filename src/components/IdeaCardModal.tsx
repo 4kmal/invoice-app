@@ -20,23 +20,29 @@ export const noteKey = (cardId: string, noteId: string) => `${cardId}/${noteId}`
 /** Text typed in a card's "Add a note" box but not added yet, so closing the card doesn't lose it. */
 const unsent = new Map<string, string>()
 
+const badge = 'inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium ring-1 ring-inset'
+
+function DueBadge({ note }: { note: Note }) {
+  const today = todayISO()
+  if (!note.due) return null
+  const urgent = !note.completed && note.due <= today
+  return (
+    <span className={cx(badge, urgent ? 'bg-amber-50 text-amber-800 ring-amber-600/20' : 'bg-zinc-100 text-zinc-600 ring-zinc-500/20')}>
+      <CalendarClock className="size-3" /> {note.completed ? formatDate(note.due) : dueText(note.due, today)}
+    </span>
+  )
+}
+
 /** Priority (unless it's the usual one) and due date. */
 export function NoteBadges({ note, className }: { note: Note; className?: string }) {
-  const today = todayISO()
-  const badge = 'inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium ring-1 ring-inset'
   const important = note.urgency === 'Important'
   const maybe = note.urgency === 'Maybe'
   if (!important && !maybe && !note.due) return null
-  const urgent = !note.completed && !!note.due && note.due <= today
   return (
     <span className={cx('flex flex-wrap gap-1.5', className)}>
       {important && <span className={cx(badge, 'bg-red-50 text-red-700 ring-red-600/20')}>Important</span>}
       {maybe && <span className={cx(badge, 'bg-zinc-100 text-zinc-600 ring-zinc-500/20')}>Maybe</span>}
-      {note.due && (
-        <span className={cx(badge, urgent ? 'bg-amber-50 text-amber-800 ring-amber-600/20' : 'bg-zinc-100 text-zinc-600 ring-zinc-500/20')}>
-          <CalendarClock className="size-3" /> {note.completed ? formatDate(note.due) : dueText(note.due, today)}
-        </span>
-      )}
+      <DueBadge note={note} />
     </span>
   )
 }
@@ -64,11 +70,10 @@ function useDragSort(ids: string[], onSort: (ids: string[]) => void) {
       return r.top + r.height / 2
     }
     const move = (ev: globalThis.PointerEvent) => {
-      if (scroller) {
-        const box = scroller.getBoundingClientRect()
-        if (ev.clientY < box.top + 40) scroller.scrollBy(0, -12)
-        else if (ev.clientY > box.bottom - 40) scroller.scrollBy(0, 12)
-      }
+      // On the page itself, stay clear of the phone's top bar and bottom tabs.
+      const { top, bottom } = scroller?.getBoundingClientRect() ?? { top: 56, bottom: window.innerHeight - 64 }
+      if (ev.clientY < top + 40) (scroller ?? window).scrollBy(0, -12)
+      else if (ev.clientY > bottom - 40) (scroller ?? window).scrollBy(0, 12)
       // A fast drag can pass several rows between two moves. At most one trip through the list.
       for (let steps = order.length; steps > 0; steps--) {
         const i = order.indexOf(id)
@@ -122,22 +127,20 @@ interface NoteEdit {
   added: File[]
 }
 
-/** One card, opened: its notes, and a box to add more. */
-export function IdeaCardModal({
-  card,
-  bank,
-  userId,
-  menu,
-  changeNotes,
-  onClose,
-}: {
+interface CardProps {
   card: IdeaCard
   bank: IdeaBank
   userId: string
   menu: MenuItem[]
   changeNotes: (cardId: string, change: NotesChange) => Promise<void>
-  onClose: () => void
-}) {
+}
+
+/** A card's notes, and everything you can do to them. `full`: with pictures, priority and buttons on every note. */
+function useCardNotes(
+  { card, bank, userId, changeNotes }: Omit<CardProps, 'menu'>,
+  /** In search results: only the notes that match, unless it's the card's name that does. */
+  { full, match }: { full?: boolean; match?: (n: Note) => boolean } = {},
+) {
   const toast = useToast()
   const hidden = useHiddenIds()
   const undoableDelete = useUndoableDelete()
@@ -146,8 +149,10 @@ export function IdeaCardModal({
   const flush = useRef<(() => Promise<boolean>) | null>(null)
 
   const notes = card.ideas.filter((n) => !hidden.has(noteKey(card.id, n.id)))
-  const open = notes.filter((n) => !n.completed)
-  const done = notes.filter((n) => n.completed)
+  const found = match ? notes.filter(match) : []
+  const shown = found.length ? found : notes
+  const open = shown.filter((n) => !n.completed)
+  const done = shown.filter((n) => n.completed)
   const attempt = (change: NotesChange) => void changeNotes(card.id, change).catch((err) => toast.error(`Couldn’t save: ${errorMessage(err)}`))
   const sort = useDragSort(open.map((n) => n.id), (ids) => attempt(sortNotes([...ids, ...done.map((n) => n.id)])))
 
@@ -203,35 +208,17 @@ export function IdeaCardModal({
     editing === n.id ? (
       <NoteEditor key={n.id} note={n} card={card} bank={bank} flush={flush} onSave={(e) => saveEdit(n, e)} onDone={() => setEditing(null)} onDelete={() => remove(n)} />
     ) : (
-      <NoteRow key={n.id} note={n} onTick={(completed) => attempt(patchNote(n.id, { completed }))} onEdit={() => edit(n)} />
+      <NoteRow key={n.id} note={n} onTick={(completed) => attempt(patchNote(n.id, { completed }))} onEdit={() => edit(n)}
+        full={full ? { onPriority: (urgency) => attempt(patchNote(n.id, { urgency })), onDelete: () => remove(n) } : undefined} />
     )
+  const row = cx('flex items-start', full ? 'rounded-lg bg-zinc-100/50 p-3 ring-1 ring-zinc-200/70 ring-inset' : 'border-b border-zinc-100 py-3 last:border-b-0')
 
-  return (
-    <Modal
-      open
-      size="lg"
-      title={card.title}
-      onClose={() => void leaveEditor(onClose)}
-      footer={<AddNote key={card.id} card={card} userId={userId} onAdd={(note) => changeNotes(card.id, addNote(note))} />}
-    >
-      <div className="mb-3 flex items-center gap-2.5 text-sm text-zinc-500">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
-          <IdeaIcon name={card.icon} className="size-4" />
-        </span>
-        <span className="min-w-0 flex-1 truncate">
-          {tabLabel(card.type)}
-          {notes.length > 0 && ` · ${done.length} of ${notes.length} done`}
-        </span>
-        <Menu label="Card actions" items={menu.map((m) => ({ ...m, onClick: () => void leaveEditor(m.onClick) }))} />
-      </div>
-
-      {notes.length === 0 && <p className="py-8 text-center text-sm text-zinc-500">Nothing here yet. Write your first note below.</p>}
-
-      <ul className="flex flex-col">
+  const list = (
+    <>
+      <ul className={cx('flex flex-col', full && 'gap-2.5')}>
         {open.map((n) => (
-          <li key={n.id} {...sort.row(n.id)}
-            className={cx('flex items-start gap-1 border-b border-zinc-100 py-3 last:border-b-0', sort.dragging === n.id && 'relative z-10 rounded-lg bg-indigo-50')}>
-            {open.length > 1 && editing !== n.id && (
+          <li key={n.id} {...sort.row(n.id)} className={cx(row, 'gap-1', sort.dragging === n.id && 'relative z-10 rounded-lg bg-indigo-50')}>
+            {open.length > 1 && !match && editing !== n.id && (
               <button type="button" {...sort.handle(n.id)} title="Drag to reorder" aria-label="Reorder this note: drag, or use the up and down arrow keys"
                 className={cx('relative -ml-1.5 flex h-5 w-5 shrink-0 cursor-grab touch-none items-center justify-center rounded text-zinc-300 hover:text-zinc-500 active:cursor-grabbing',
                   focusRing, 'pointer-coarse:after:absolute pointer-coarse:after:-inset-y-2.5 pointer-coarse:after:-left-3 pointer-coarse:after:right-0')}>
@@ -245,34 +232,151 @@ export function IdeaCardModal({
 
       {done.length > 0 && (
         <section aria-label="Done" className={cx(open.length > 0 && 'mt-4')}>
-          <h3 className="mb-1 text-xs font-medium tracking-wide text-zinc-500 uppercase">Done</h3>
-          <ul>
-            {done.map((n) => <li key={n.id} className="flex items-start border-b border-zinc-100 py-3 last:border-b-0">{rowOf(n)}</li>)}
+          <h3 className={cx('text-xs font-medium tracking-wide text-zinc-500 uppercase', full ? 'mb-2' : 'mb-1')}>Done</h3>
+          <ul className={cx(full && 'space-y-2.5')}>
+            {done.map((n) => <li key={n.id} className={row}>{rowOf(n)}</li>)}
           </ul>
         </section>
       )}
+    </>
+  )
+
+  return {
+    list,
+    count: notes.length,
+    doneCount: notes.filter((n) => n.completed).length,
+    leaveEditor,
+    menuFor: (menu: MenuItem[]) => menu.map((m) => ({ ...m, onClick: () => void leaveEditor(m.onClick) })),
+    add: (note: Note) => changeNotes(card.id, addNote(note)),
+  }
+}
+
+/** One card, opened: its notes, and a box to add more. */
+export function IdeaCardModal({ menu, onClose, ...props }: CardProps & { onClose: () => void }) {
+  const { card, userId } = props
+  const { list, count, doneCount, leaveEditor, menuFor, add } = useCardNotes(props)
+  return (
+    <Modal
+      open
+      size="lg"
+      title={card.title}
+      onClose={() => void leaveEditor(onClose)}
+      footer={<AddNote key={card.id} card={card} userId={userId} onAdd={add} />}
+    >
+      <div className="mb-3 flex items-center gap-2.5 text-sm text-zinc-500">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+          <IdeaIcon name={card.icon} className="size-4" />
+        </span>
+        <span className="min-w-0 flex-1 truncate">
+          {tabLabel(card.type)}
+          {count > 0 && ` · ${doneCount} of ${count} done`}
+        </span>
+        <Menu label="Card actions" items={menuFor(menu)} />
+      </div>
+      {count === 0 && <p className="py-8 text-center text-sm text-zinc-500">Nothing here yet. Write your first note below.</p>}
+      {list}
     </Modal>
   )
 }
 
-function NoteRow({ note, onTick, onEdit }: { note: Note; onTick: (done: boolean) => void; onEdit: () => void }) {
+/** One card on the page with every note in full, like the old idea bank. */
+export function IdeaCardFull({
+  menu,
+  match,
+  onEdit,
+  focus,
+  onFocused,
+  ...props
+}: CardProps & { match?: (n: Note) => boolean; onEdit: () => void; focus?: boolean; onFocused?: () => void }) {
+  const { card, userId } = props
+  const { list, count, doneCount, leaveEditor, menuFor, add } = useCardNotes(props, { full: true, match })
+  return (
+    <li id={cardAnchor(card.id)} className="scroll-mt-18 rounded-xl bg-surface p-4 shadow-sm ring-1 ring-zinc-300 sm:p-5 lg:scroll-mt-6 dark:ring-zinc-400">
+      <div className="flex items-center gap-3">
+        <IdeaIcon name={card.icon} className="size-5 shrink-0 text-zinc-700" />
+        <h2 className="min-w-0 flex-1 text-lg font-semibold break-words text-zinc-900">{card.title}</h2>
+        <button type="button" onClick={() => void leaveEditor(onEdit)} title="Edit card" aria-label={`Edit card: ${card.title}`} className={iconButton}>
+          <Pencil className="size-4" />
+        </button>
+        <Menu label={`Actions for ${card.title}`} items={menuFor(menu)} />
+      </div>
+      <div className="mt-2 flex items-center gap-3 text-xs text-zinc-500 tabular-nums">
+        {match && <span className="shrink-0">{tabLabel(card.type)}</span>}
+        <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-100" aria-hidden>
+          <span className="block h-full rounded-full bg-indigo-600 transition-[width]" style={{ width: `${count ? (doneCount / count) * 100 : 0}%` }} />
+        </span>
+        <span className="shrink-0">{count ? `${doneCount} of ${count} done` : 'No notes yet'}</span>
+      </div>
+      {!match && <div className="mt-4"><AddNote quiet card={card} userId={userId} onAdd={add} focus={focus} onFocused={onFocused} /></div>}
+      {count > 0 && <div className="mt-4">{list}</div>}
+    </li>
+  )
+}
+
+export const cardAnchor = (id: string) => `idea-card-${id}`
+
+const iconButton = cx('relative flex size-7 shrink-0 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700', focusRing, touchTarget)
+
+const PRIORITY_INK: Record<Priority, string> = { Important: 'text-red-700', Medium: 'text-amber-700', Maybe: 'text-emerald-700' }
+
+function PriorityOptions() {
+  return (
+    <>
+      <option className="text-zinc-900">Important</option>
+      <option className="text-zinc-900" value="Medium">Normal</option>
+      <option className="text-zinc-900">Maybe</option>
+    </>
+  )
+}
+
+function NoteRow({
+  note,
+  onTick,
+  onEdit,
+  full,
+}: {
+  note: Note
+  onTick: (done: boolean) => void
+  onEdit: () => void
+  full?: { onPriority: (p: Priority) => void; onDelete: () => void }
+}) {
   const text = noteText(note)
   const label = plainText(text).split('\n')[0].slice(0, 80) || 'Picture'
   const pictures = [...inlinePictures(note), ...(note.images ?? [])]
+  const urgency = note.urgency ?? 'Medium'
+  const editButton = (
+    <button type="button" onClick={onEdit} title="Edit" aria-label={`Edit: ${label}`} className={cx(iconButton, !full && '-mt-1')}>
+      <Pencil className="size-4" />
+    </button>
+  )
   return (
     <div className="flex min-w-0 flex-1 items-start gap-3">
       <Tick checked={!!note.completed} label={`Done: ${label}`} onChange={onTick} />
-      <div className={cx('min-w-0 flex-1', note.completed && 'opacity-60')}>
-        {text && <NoteText text={text} className={cx(note.completed && 'line-through decoration-zinc-400')} />}
-        {pictures.length > 0 && (
-          <div className={cx('flex flex-wrap gap-2', text && 'mt-2')}>{pictures.map((p) => <NotePicture key={p} src={p} />)}</div>
+      <div className="min-w-0 flex-1">
+        <div className={cx(note.completed && 'opacity-60')}>
+          {text && <NoteText text={text} className={cx(note.completed && 'line-through decoration-zinc-400')} />}
+          {pictures.length > 0 && (
+            <div className={cx('flex flex-wrap', full ? 'gap-3' : 'gap-2', text && 'mt-2')}>{pictures.map((p) => <NotePicture key={p} src={p} full={!!full} />)}</div>
+          )}
+          {!full && <NoteBadges note={note} className="mt-1.5" />}
+        </div>
+        {full && (
+          <div className="mt-3 flex items-center gap-1.5 border-t border-zinc-200 pt-2">
+            <select value={urgency} onChange={(e) => full.onPriority(e.target.value as Priority)} aria-label={`Priority: ${label}`}
+              className={cx('h-7 rounded-md bg-surface px-1.5 text-xs font-medium ring-1 ring-zinc-300 ring-inset pointer-coarse:min-h-11', focusRing, PRIORITY_INK[urgency])}>
+              <PriorityOptions />
+            </select>
+            <DueBadge note={note} />
+            <span className="ml-auto flex gap-1 pointer-coarse:gap-4">
+              {editButton}
+              <button type="button" onClick={full.onDelete} title="Delete" aria-label={`Delete: ${label}`} className={cx(iconButton, 'hover:text-red-600')}>
+                <Trash2 className="size-4" />
+              </button>
+            </span>
+          </div>
         )}
-        <NoteBadges note={note} className="mt-1.5" />
       </div>
-      <button type="button" onClick={onEdit} title="Edit" aria-label={`Edit: ${label}`}
-        className={cx('relative -mt-1 flex size-7 shrink-0 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700', focusRing, touchTarget)}>
-        <Pencil className="size-4" />
-      </button>
+      {!full && editButton}
     </div>
   )
 }
@@ -397,9 +501,7 @@ function NoteEditor({
         <Field label="Priority">
           {(id) => (
             <select id={id} value={form.urgency} onChange={(e) => set({ urgency: e.target.value as Priority })} className={inputClass}>
-              <option>Important</option>
-              <option value="Medium">Normal</option>
-              <option>Maybe</option>
+              <PriorityOptions />
             </select>
           )}
         </Field>
@@ -460,11 +562,32 @@ export function CardSelect({ id, bank, value, onChange, className }: { id?: stri
 }
 
 /** Enter adds, Shift+Enter starts a new line. A picture can come with or without text. */
-function AddNote({ card, userId, onAdd }: { card: IdeaCard; userId: string; onAdd: (note: Note) => Promise<void> }) {
+function AddNote({
+  card,
+  userId,
+  onAdd,
+  quiet,
+  focus,
+  onFocused,
+}: {
+  card: IdeaCard
+  userId: string
+  onAdd: (note: Note) => Promise<void>
+  /** With one on every card, a plain button. */
+  quiet?: boolean
+  focus?: boolean
+  onFocused?: () => void
+}) {
   const toast = useToast()
   const [text, setText] = useState(() => unsent.get(card.id) ?? '')
   const [busy, setBusy] = useState(false)
   const file = useRef<HTMLInputElement>(null)
+  const box = useRef<HTMLFormElement>(null)
+  useEffect(() => {
+    if (!focus) return
+    box.current?.querySelector('textarea')?.focus()
+    onFocused?.()
+  }, [focus, onFocused])
   const type = (value: string) => {
     setText(value)
     if (value.trim()) unsent.set(card.id, value)
@@ -493,6 +616,7 @@ function AddNote({ card, userId, onAdd }: { card: IdeaCard; userId: string; onAd
 
   return (
     <form
+      ref={box}
       className="flex w-full items-end gap-2"
       onSubmit={(e) => {
         e.preventDefault()
@@ -505,7 +629,7 @@ function AddNote({ card, userId, onAdd }: { card: IdeaCard; userId: string; onAd
         onValueChange={type}
         rows={Math.min(5, text.split('\n').length)}
         placeholder="Add a note…"
-        aria-label="Add a note"
+        aria-label={`Add a note to ${card.title}`}
         onKeyDown={(e) => {
           if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
           e.preventDefault()
@@ -522,7 +646,7 @@ function AddNote({ card, userId, onAdd }: { card: IdeaCard; userId: string; onAd
       <Button variant="secondary" className="px-2.5" loading={busy} title="Add a picture" aria-label="Add a picture" onClick={() => file.current?.click()}>
         {!busy && <ImagePlus className="size-4" />}
       </Button>
-      <Button type="submit" disabled={busy || !text.trim()}><Plus className="size-4" /> Add</Button>
+      <Button type="submit" variant={quiet ? 'secondary' : 'primary'} disabled={busy || !text.trim()}><Plus className="size-4" /> Add</Button>
       <input ref={file} type="file" accept="image/*" multiple hidden
         onChange={(e) => {
           void add([...(e.target.files ?? [])])

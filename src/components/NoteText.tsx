@@ -48,8 +48,8 @@ function pictureUrl(path: string): Promise<string> {
   return url
 }
 
-/** A picture in a note: `src` is a path in private storage, or a data/blob address that can be shown as it is. */
-export function NotePicture({ src, className }: { src: string; className?: string }) {
+/** A picture in a note: `src` is a path in private storage, or a data/blob address that can be shown as it is. `full` shows all of it, not a square. */
+export function NotePicture({ src, className, full }: { src: string; className?: string; full?: boolean }) {
   const direct = /^(data:image\/|blob:)/.test(src)
   const [url, setUrl] = useState<string | null>(direct ? src : null)
   const [failed, setFailed] = useState(false)
@@ -62,10 +62,11 @@ export function NotePicture({ src, className }: { src: string; className?: strin
     }
   }, [src, direct])
 
-  const box = cx('flex items-center justify-center overflow-hidden rounded-lg bg-zinc-100 ring-1 ring-zinc-200', className ?? 'size-24')
-  if (failed) return <span className={cx(box, 'text-zinc-400')} title="This picture couldn’t be loaded"><ImageOff className="size-5" /></span>
-  if (!url) return <span className={cx(box, 'animate-pulse')} />
-  const img = <img src={url} alt="Picture in this note" className="size-full object-cover" onError={() => setFailed(true)} />
+  const box = cx('flex items-center justify-center overflow-hidden rounded-lg bg-zinc-100 ring-1 ring-zinc-200', full ? 'w-fit max-w-full' : (className ?? 'size-24'))
+  const waiting = full && 'aspect-video w-full max-w-sm'
+  if (failed) return <span className={cx(box, waiting, 'text-zinc-400')} title="This picture couldn’t be loaded"><ImageOff className="size-5" /></span>
+  if (!url) return <span className={cx(box, waiting, 'animate-pulse')} />
+  const img = <img src={url} alt="Picture in this note" className={full ? 'max-h-[36rem] max-w-full' : 'size-full object-cover'} onError={() => setFailed(true)} />
   // Browsers refuse to open data: addresses in a new tab.
   return direct ? (
     <span className={box}>{img}</span>

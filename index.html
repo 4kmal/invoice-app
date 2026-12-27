@@ -6,6 +6,43 @@
     <meta name="theme-color" content="#ffffff" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <script>
+      // Just after an update, a file this page needs can be missing for a few seconds, and a tab left open asks for
+      // files that are gone. Reload instead of staying blank: twice a minute at most, so it can't go on forever.
+      // Also used by src/components/lazyPage.tsx.
+      var reloading = false
+      window.reloadForUpdate = function () {
+        if (reloading) return true
+        try {
+          var key = 'invoice-app:reloads'
+          var now = Date.now()
+          var recent = JSON.parse(sessionStorage.getItem(key) || '[]').filter(function (t) { return now - t < 60000 })
+          if (recent.length > 1 || navigator.onLine === false) return false
+          sessionStorage.setItem(key, JSON.stringify(recent.concat(now)))
+          reloading = true
+          setTimeout(function () { location.reload() }, recent.length * 3000)
+        } catch (e) {}
+        return reloading
+      }
+      // The app's own script and styles. Missing styles count as loaded, but they're empty.
+      function checkFile(e) {
+        var el = e.target
+        var script = el.tagName === 'SCRIPT'
+        if (!script && el.rel !== 'stylesheet') return
+        if ((el.src || el.href).indexOf(location.origin + '/assets/') !== 0) return
+        if (e.type === 'load' && (script || el.sheet.cssRules.length)) return
+        if (window.reloadForUpdate() || !script) return
+        var say = function () {
+          var root = document.getElementById('root')
+          root.style.cssText = 'padding: 20vh 1.5rem; text-align: center'
+          root.textContent = 'This page couldn’t load. Please refresh it in a minute.'
+        }
+        if (document.readyState === 'loading') addEventListener('DOMContentLoaded', say)
+        else say()
+      }
+      document.addEventListener('error', checkFile, true)
+      document.addEventListener('load', checkFile, true)
+    </script>
+    <script>
       // Apply the saved theme before first paint (same key/logic as src/context/ThemeProvider.tsx).
       try {
         var a = JSON.parse(localStorage.getItem('invoice-app:appearance') || '{}')

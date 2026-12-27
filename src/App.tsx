@@ -1,4 +1,3 @@
-import { lazy, Suspense } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router'
 import { AuthProvider } from './context/AuthProvider'
 import { ProfileProvider } from './context/ProfileProvider'
@@ -22,12 +21,12 @@ import QuoteView from './pages/QuoteView'
 import More from './pages/More'
 import SharedInvoice from './pages/SharedInvoice'
 import SharedQuote from './pages/SharedQuote'
-import { PageLoader } from './components/ui'
+import { lazyPage } from './components/lazyPage'
 
 // Charts (Recharts) load only when Insights is opened.
-const Insights = lazy(() => import('./pages/Insights'))
+const Insights = lazyPage(() => import('./pages/Insights'))
 // Only for whoever has an idea bank, so nobody else downloads it.
-const Ideas = lazy(() => import('./pages/Ideas'))
+const Ideas = lazyPage(() => import('./pages/Ideas'))
 
 // Keyed by id so moving between invoices (or new → edit) starts with fresh state.
 function EditorRoute({ kind = 'invoice' }: { kind?: 'invoice' | 'quote' }) {
@@ -69,22 +68,8 @@ export default function App() {
                   <Route path="quotes/new" element={<EditorRoute kind="quote" />} />
                   <Route path="quotes/:id" element={<QuoteRoute />} />
                   <Route path="quotes/:id/edit" element={<EditorRoute kind="quote" />} />
-                  <Route
-                    path="insights"
-                    element={
-                      <Suspense fallback={<PageLoader />}>
-                        <Insights />
-                      </Suspense>
-                    }
-                  />
-                  <Route
-                    path="ideas"
-                    element={
-                      <Suspense fallback={<PageLoader />}>
-                        <Ideas />
-                      </Suspense>
-                    }
-                  />
+                  <Route path="insights" element={<Insights />} />
+                  <Route path="ideas" element={<Ideas />} />
                   <Route path="clients" element={<Clients />} />
                   <Route path="expenses" element={<Expenses />} />
                   <Route path="settings" element={<Settings />} />

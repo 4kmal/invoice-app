@@ -8,3 +8,8 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv
 }
+
+interface Window {
+  /** Set in index.html. False when it won't reload: offline, or it just did. */
+  reloadForUpdate?: () => boolean
+}

@@ -6,6 +6,7 @@ import { useState, type ReactNode } from 'react'
 import { convertQuote, listExpenses, listInvoices, listQuotesToInvoice } from '../lib/api'
 import { goalProgress, receiptsBetween, taxReserve } from '../lib/analytics'
 import { displayStatus, formatMoney, formatMoneyWhole, parseISODate, sumByCurrency, sumOwedByCurrency, todayISO } from '../lib/format'
+import { partMissing } from '../lib/loadPart'
 import { VIZ } from '../lib/viz'
 import { errorMessage } from '../lib/supabase'
 import type { DueIdea } from '../lib/ideas'
@@ -253,7 +254,7 @@ function DueIdeas({ ideas, onChange }: { ideas: DueIdea[]; onChange: (ideas: Due
   async function done(idea: DueIdea) {
     onChange(ideas.filter((i) => i !== idea))
     try {
-      const { changeNotes, patchNote } = await import('../lib/ideas')
+      const { changeNotes, patchNote } = await import('../lib/ideas').catch(partMissing)
       await changeNotes(idea.card, patchNote(idea.note.id, { completed: true }))
       toast.success('Done. Nice work!')
     } catch (err) {

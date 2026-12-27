@@ -1,5 +1,6 @@
 import { createElement } from 'react'
 import { DOC_TITLES } from './branding'
+import { partMissing } from './loadPart'
 import type { BusinessProfile, DocData, DocMode } from './types'
 
 export function docFileName(data: Pick<DocData, 'number' | 'client_name'>, mode: DocMode): string {
@@ -12,7 +13,7 @@ export async function renderPdfBlob(data: DocData, profile: BusinessProfile, mod
   const [{ pdf }, { InvoicePdfDocument }] = await Promise.all([
     import('@react-pdf/renderer'),
     import('../components/InvoicePdf'),
-  ])
+  ]).catch(partMissing)
   // pdf() is typed to take a <Document> element; InvoicePdfDocument renders one.
   const element = createElement(InvoicePdfDocument, { data, profile, mode }) as unknown as Parameters<typeof pdf>[0]
   return pdf(element).toBlob()

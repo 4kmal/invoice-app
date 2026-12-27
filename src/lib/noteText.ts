@@ -6,6 +6,9 @@ const SAFE_URL = /^(https?:\/\/|mailto:)/i
 const BLOCKS = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'PRE', 'SECTION', 'ARTICLE', 'LI'])
 const IGNORED = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'IFRAME', 'OBJECT', 'NOSCRIPT', 'TITLE'])
 
+// The old app didn't show a list's own numbers and dots, so some were typed in as well.
+const TYPED_MARKER = /^([-•*]|\d+[.)-])\s/
+
 const bare = (url: string) => url.trim().replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '')
 
 function boldLine(line: string): string {
@@ -60,8 +63,12 @@ function lines(el: Node): string[] {
       endRun()
       let n = Number((node as Element).getAttribute('start')) || 1
       for (const item of (node as Element).children) {
-        const [first = '', ...rest] = lines(item)
-        out.push(`${node.nodeName === 'OL' ? `${n++}.` : '-'} ${first}`, ...rest.map((r) => `  ${r}`))
+        const body = lines(item)
+        const at = body.findIndex(Boolean)
+        if (at < 0) continue // empty, or it only held a picture
+        const [first, ...rest] = body.slice(at)
+        const marker = node.nodeName === 'OL' ? `${n++}. ` : '- '
+        out.push(TYPED_MARKER.test(first) ? first : marker + first, ...rest.map((r) => `  ${r}`))
       }
     } else if (BLOCKS.has(node.nodeName)) {
       endRun()

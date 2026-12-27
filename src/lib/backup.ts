@@ -2,6 +2,7 @@
 // Import only ever adds: nothing that exists is changed or removed.
 import { addPayments, listClients, listExpenses, listInvoices, listQuotes, listRecurring, saveClient, saveInvoice, saveRecurring, updateProfile } from './api'
 import { downloadCsv, downloadFile, parseCsv } from './csv'
+import { partMissing } from './loadPart'
 import { supabase } from './supabase'
 import { todayISO } from './format'
 import type { IdeaBank } from './ideas'
@@ -38,7 +39,7 @@ const expenseKey = (e: Expense) => JSON.stringify([e.spent_on, Number(e.amount),
 
 export async function buildBackup(profile: BusinessProfile, includeLogo: boolean): Promise<BackupFile> {
   const [ideas, clients, recurring, expenses, invRes, quoteRes] = await Promise.all([
-    hasIdeaBank(profile.user_id).then(async (has) => (has ? (await import('./ideas')).ideasForBackup() : undefined)),
+    hasIdeaBank(profile.user_id).then(async (has) => (has ? (await import('./ideas').catch(partMissing)).ideasForBackup() : undefined)),
     listClients(),
     listRecurring(),
     listExpenses(),
@@ -294,7 +295,7 @@ export async function importBackup(
   // Ideas
   if (backup.ideas) {
     if (await hasIdeaBank(profile.user_id)) {
-      const { added, skipped } = await (await import('./ideas')).importIdeas(backup.ideas, tick)
+      const { added, skipped } = await (await import('./ideas').catch(partMissing)).importIdeas(backup.ideas, tick)
       result.ideasAdded = added
       result.skipped.push(...skipped)
     } else if (ideas) result.skipped.push(`${ideas} idea card${ideas === 1 ? '' : 's'}: this account has no idea bank.`)

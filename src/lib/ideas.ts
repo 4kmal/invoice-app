@@ -199,9 +199,11 @@ export async function movePictures(userId: string, card: IdeaCard): Promise<Idea
 // Tabs
 // ---------------------------------------------------------------------------
 
-const LABELS: Record<string, string> = { todo: 'To-do' }
+const LABELS: Record<string, string> = {
+  ideas: 'My Ideas', projects: 'My Projects', todo: 'My To-Do', resources: 'My Resources', 'my-quote': 'My Quote',
+}
 
-/** The old app's tabs are keys ("my-quote" → "My quote"); newer ones are named as typed. */
+/** The old app's tabs are keys ("todo" → "My To-Do"); newer ones are named as typed. */
 export function tabLabel(type: string): string {
   if (LABELS[type]) return LABELS[type]
   if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(type)) return type
@@ -275,7 +277,7 @@ export async function listDueIdeas(today: string): Promise<DueIdea[]> {
 export const quoteLines = (card: IdeaCard): string[] =>
   card.ideas
     .filter((n) => !n.completed)
-    .map((n) => noteText(n).replace(/\[([^\]\n]+)\]\([^\s()]+\)/g, '$1').trim().slice(0, 1000))
+    .map((n) => plainText(noteText(n), { bold: true }).trim().slice(0, 1000))
     .filter(Boolean)
     .slice(0, 100)
 
@@ -284,7 +286,7 @@ export function tabAsText(tab: string, cards: IdeaCard[]): string {
     const notes = c.ideas.map((n) => {
       const count = n.images?.length ?? 0
       const pictures = count > 0 && `${count} picture${count === 1 ? '' : 's'}`
-      const body = plainText(noteText(n), 'full')
+      const body = plainText(noteText(n), { links: 'full' })
       const tail = [n.urgency !== 'Medium' && n.urgency, n.due && `due ${n.due}`, body && pictures].filter(Boolean).join(', ')
       return `[${n.completed ? 'x' : ' '}] ${(body || pictures || 'Empty note').replace(/\n/g, '\n    ')}${tail ? ` (${tail})` : ''}`
     })
@@ -297,7 +299,7 @@ export const tabAsRows = (tab: string, cards: IdeaCard[]) => [
   ['Tab', 'Card', 'Note', 'Priority', 'Done', 'Due', 'Pictures'],
   ...cards.flatMap((c) =>
     c.ideas.map((n) => [
-      tabLabel(tab), c.title, plainText(noteText(n), 'full'), n.urgency ?? 'Medium', n.completed ? 'Yes' : 'No', n.due ?? '', n.images?.length ?? 0,
+      tabLabel(tab), c.title, plainText(noteText(n), { links: 'full' }), n.urgency ?? 'Medium', n.completed ? 'Yes' : 'No', n.due ?? '', n.images?.length ?? 0,
     ]),
   ),
 ]

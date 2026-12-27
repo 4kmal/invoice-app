@@ -553,12 +553,18 @@ export function Menu({
   label = 'More actions',
   className,
   asButton,
+  trigger,
+  look,
 }: {
   items: MenuItem[]
   label?: string
   className?: string
   /** Style the trigger like a secondary button (for toolbars), not a faint row icon. */
   asButton?: boolean
+  /** Its own button instead of the ⋯. */
+  trigger?: { className: string; children: ReactNode }
+  /** Its own style for the list. */
+  look?: { panel: string; item: string }
 }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -588,21 +594,23 @@ export function Menu({
           setOpen((o) => !o)
         }}
         className={
-          asButton
-            ? buttonClass('secondary', 'md', 'px-2.5')
-            : cx(
-                'relative flex size-8 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700',
-                focusRing,
-                touchTarget,
-              )
+          trigger
+            ? trigger.className
+            : asButton
+              ? buttonClass('secondary', 'md', 'px-2.5')
+              : cx(
+                  'relative flex size-8 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700',
+                  focusRing,
+                  touchTarget,
+                )
         }
       >
-        <MoreHorizontal className="size-4" />
+        {trigger?.children ?? <MoreHorizontal className="size-4" />}
       </button>
       {open && (
         <div
           role="menu"
-          className="absolute right-0 z-30 mt-1 w-48 rounded-lg bg-surface py-1 text-sm shadow-lg ring-1 ring-zinc-200"
+          className={cx('absolute right-0 z-30 mt-1', look?.panel ?? 'w-48 rounded-lg bg-surface py-1 text-sm shadow-lg ring-1 ring-zinc-200')}
         >
           {shown.map((item) => (
             <button
@@ -616,9 +624,10 @@ export function Menu({
                 item.onClick()
               }}
               className={cx(
-                'flex w-full items-center gap-2 px-3 py-2 text-left pointer-coarse:py-3',
+                'flex w-full items-center gap-2 text-left pointer-coarse:py-3',
                 focusRingInset,
-                item.danger ? 'text-red-600 hover:bg-red-50 focus-visible:bg-red-50' : 'text-zinc-700 hover:bg-zinc-50 focus-visible:bg-zinc-50',
+                look?.item ?? 'px-3 py-2',
+                look ? item.danger && 'text-red-600' : item.danger ? 'text-red-600 hover:bg-red-50 focus-visible:bg-red-50' : 'text-zinc-700 hover:bg-zinc-50 focus-visible:bg-zinc-50',
               )}
             >
               {item.icon}
@@ -710,6 +719,21 @@ export function StatusBadge({ status, className }: { status: DisplayStatus | Quo
 // Modal
 // ---------------------------------------------------------------------------
 
+/** Escape closes it, and the page behind it stays put. */
+export function useDialog(open: boolean, onClose: () => void) {
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    document.addEventListener('keydown', onKey)
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.body.style.overflow = prev
+    }
+  }, [open, onClose])
+}
+
 export function Modal({
   open,
   onClose,
@@ -725,18 +749,7 @@ export function Modal({
   footer?: ReactNode
   size?: 'md' | 'lg'
 }) {
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    document.addEventListener('keydown', onKey)
-    const prev = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => {
-      document.removeEventListener('keydown', onKey)
-      document.body.style.overflow = prev
-    }
-  }, [open, onClose])
-
+  useDialog(open, onClose)
   if (!open) return null
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center sm:items-center sm:p-4 print:hidden">

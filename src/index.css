@@ -7,6 +7,14 @@
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   /* Cards, inputs, bars. Use bg-surface instead of bg-white so it follows the theme. */
   --color-surface: #fff;
+  /* The Ideas page wears the colours of the idea bank it replaced (components/bank.tsx). */
+  --color-bank: #fff;
+  --color-bank-ink: #020817;
+  --color-bank-strong: #0f172a;
+  --color-bank-on-strong: #f8fafc;
+  --color-bank-muted: #f1f5f9;
+  --color-bank-faint: #64748b;
+  --color-bank-line: #e2e8f0;
 }
 
 :root {
@@ -80,10 +88,19 @@
   --viz-ink2: #c4c4cc;
 }
 
-/* The Ideas page in dark mode: the navy of the idea bank it replaced (pages/Ideas.tsx sets the class). */
-.dark.navy {
+/* pages/Ideas.tsx sets this class, so the frame and the dialogs around the page match it. */
+.idea-bank {
+  --color-zinc-50: var(--color-bank);
+}
+.dark.idea-bank {
+  --color-bank: #020817;
+  --color-bank-ink: #f8fafc;
+  --color-bank-strong: #f8fafc;
+  --color-bank-on-strong: #0f172a;
+  --color-bank-muted: #1e293b;
+  --color-bank-faint: #94a3b8;
+  --color-bank-line: #1e293b;
   --color-surface: #020817;
-  --color-zinc-50: #020817;
   --color-zinc-100: #1e293b;
   --color-zinc-200: #263348;
   --color-zinc-300: #3b4a63;

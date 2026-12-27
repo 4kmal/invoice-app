@@ -1,18 +1,22 @@
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent } from 'react'
-import { flushSync } from 'react-dom'
-import { CalendarClock, GripVertical, ImagePlus, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react'
+import {
+  CalendarClock, Check, GripVertical, ImagePlus, MoveVertical, Pencil, Plus, Square, SquareCheckBig, Trash2, X,
+} from 'lucide-react'
 import { formatDate, todayISO } from '../lib/format'
 import {
   addNote, cardsOn, deletePictures, dueText, hasInlinePictures, inlinePictures, newNote, noteText, patchNote, removeNote, sortNotes, tabLabel,
-  uploadPicture, type IdeaBank, type IdeaCard, type Note, type NotesChange, type Priority,
+  uploadPicture, type CardPatch, type IdeaBank, type IdeaCard, type Note, type NotesChange, type Priority,
 } from '../lib/ideas'
 import { plainText } from '../lib/noteText'
 import { errorMessage } from '../lib/supabase'
+import { useDragSort, type DragSort } from '../lib/useDragSort'
 import { useHiddenIds, useUndoableDelete } from '../lib/useUndoableDelete'
 import { useToast } from '../context/ToastProvider'
+import { BankDialog, bankButton, bankInput, bankMenu, bankRing, IconGrid, PrioritySelect } from './bank'
 import { IdeaIcon } from './ideaIcons'
-import { NotePicture, NoteText } from './NoteText'
-import { Button, cx, Field, focusRing, inputClass, Menu, Modal, RichTextarea, Tick, touchTarget, type MenuItem } from './ui'
+import { NoteBox, NoteTools } from './NoteBox'
+import { NoteLines, NotePicture, NoteText } from './NoteText'
+import { Button, cx, focusRing, inputClass, Menu, Modal, RichTextarea, Tick, touchTarget, type MenuItem } from './ui'
 
 /** Old note ids are only unique within their card. */
 export const noteKey = (cardId: string, noteId: string) => `${cardId}/${noteId}`
@@ -47,76 +51,6 @@ export function NoteBadges({ note, className }: { note: Note; className?: string
   )
 }
 
-/** Reordering by dragging a handle (mouse or touch) or with the arrow keys on it. */
-function useDragSort(ids: string[], onSort: (ids: string[]) => void) {
-  const rows = useRef(new Map<string, HTMLElement>())
-  const [drag, setDrag] = useState<{ id: string; order: string[] } | null>(null)
-
-  const swap = (list: string[], a: number, b: number) => {
-    const next = [...list]
-    ;[next[a], next[b]] = [next[b], next[a]]
-    return next
-  }
-
-  function start(id: string, e: PointerEvent<HTMLElement>) {
-    if (e.button !== 0) return
-    e.preventDefault() // no text selection
-    e.currentTarget.focus()
-    let order = ids
-    const scroller = e.currentTarget.closest<HTMLElement>('.overflow-y-auto')
-    setDrag({ id, order })
-    const middle = (x: string) => {
-      const r = rows.current.get(x)!.getBoundingClientRect()
-      return r.top + r.height / 2
-    }
-    const move = (ev: globalThis.PointerEvent) => {
-      // On the page itself, stay clear of the phone's top bar and bottom tabs.
-      const { top, bottom } = scroller?.getBoundingClientRect() ?? { top: 56, bottom: window.innerHeight - 64 }
-      if (ev.clientY < top + 40) (scroller ?? window).scrollBy(0, -12)
-      else if (ev.clientY > bottom - 40) (scroller ?? window).scrollBy(0, 12)
-      // A fast drag can pass several rows between two moves. At most one trip through the list.
-      for (let steps = order.length; steps > 0; steps--) {
-        const i = order.indexOf(id)
-        const to = i > 0 && ev.clientY < middle(order[i - 1]) ? i - 1 : i < order.length - 1 && ev.clientY > middle(order[i + 1]) ? i + 1 : i
-        if (to === i) return
-        order = swap(order, i, to)
-        flushSync(() => setDrag({ id, order })) // measured again on the next step
-      }
-    }
-    const end = (ev: globalThis.PointerEvent) => {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', end)
-      window.removeEventListener('pointercancel', end)
-      setDrag(null)
-      if (ev.type === 'pointerup' && order.some((x, i) => x !== ids[i])) onSort(order)
-    }
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', end)
-    window.addEventListener('pointercancel', end)
-  }
-
-  function onKey(id: string, e: KeyboardEvent) {
-    const i = ids.indexOf(id)
-    const to = e.key === 'ArrowUp' ? i - 1 : e.key === 'ArrowDown' ? i + 1 : -1
-    if (to < 0 || to >= ids.length) return
-    e.preventDefault()
-    onSort(swap(ids, i, to))
-  }
-
-  return {
-    dragging: drag?.id ?? null,
-    /** For the row: rows keep their place in the page while dragging and only trade `order`. */
-    row: (id: string) => ({
-      ref: (el: HTMLElement | null) => {
-        if (el) rows.current.set(id, el)
-        else rows.current.delete(id)
-      },
-      style: { order: (drag?.order ?? ids).indexOf(id) },
-    }),
-    handle: (id: string) => ({ onPointerDown: (e: PointerEvent<HTMLElement>) => start(id, e), onKeyDown: (e: KeyboardEvent) => onKey(id, e) }),
-  }
-}
-
 interface NoteEdit {
   text: string
   urgency: Priority
@@ -135,7 +69,9 @@ interface CardProps {
   changeNotes: (cardId: string, change: NotesChange) => Promise<void>
 }
 
-/** A card's notes, and everything you can do to them. `full`: with pictures, priority and buttons on every note. */
+const REORDER = 'Reorder this note: drag, or use the up and down arrow keys'
+
+/** A card's notes, and everything you can do to them. `full`: as the old idea bank showed them. */
 function useCardNotes(
   { card, bank, userId, changeNotes }: Omit<CardProps, 'menu'>,
   /** In search results: only the notes that match, unless it's the card's name that does. */
@@ -204,22 +140,33 @@ function useCardNotes(
     })
   }
 
-  const rowOf = (n: Note) =>
-    editing === n.id ? (
-      <NoteEditor key={n.id} note={n} card={card} bank={bank} flush={flush} onSave={(e) => saveEdit(n, e)} onDone={() => setEditing(null)} onDelete={() => remove(n)} />
+  const percent = notes.length ? Math.round((notes.filter((n) => n.completed).length / notes.length) * 100) : 0
+  const canSort = open.length > 1 && !match
+  const rowOf = (n: Note) => {
+    if (editing === n.id) {
+      return (
+        <NoteEditor key={n.id} note={n} card={card} bank={bank} flush={flush} priority={!full}
+          onSave={(e) => saveEdit(n, e)} onDone={() => setEditing(null)} onDelete={() => remove(n)} />
+      )
+    }
+    const actions = { note: n, onTick: (completed: boolean) => attempt(patchNote(n.id, { completed })), onEdit: () => edit(n) }
+    return full ? (
+      <NoteFull key={n.id} {...actions} percent={percent} handle={canSort && !n.completed ? sort.handle(n.id) : undefined}
+        onPriority={(urgency) => attempt(patchNote(n.id, { urgency }))} onDelete={() => remove(n)} />
     ) : (
-      <NoteRow key={n.id} note={n} onTick={(completed) => attempt(patchNote(n.id, { completed }))} onEdit={() => edit(n)}
-        full={full ? { onPriority: (urgency) => attempt(patchNote(n.id, { urgency })), onDelete: () => remove(n) } : undefined} />
+      <NoteRow key={n.id} {...actions} />
     )
-  const row = cx('flex items-start', full ? 'rounded-lg bg-zinc-100/50 p-3 ring-1 ring-zinc-200/70 ring-inset' : 'border-b border-zinc-100 py-3 last:border-b-0')
+  }
+  const row = full ? 'rounded-lg border border-bank-line bg-bank-muted/50 p-3 shadow-xs' : 'flex items-start border-b border-zinc-100 py-3 last:border-b-0'
 
   const list = (
     <>
-      <ul className={cx('flex flex-col', full && 'gap-2.5')}>
+      <ul className={cx('flex flex-col', full && 'gap-4')}>
         {open.map((n) => (
-          <li key={n.id} {...sort.row(n.id)} className={cx(row, 'gap-1', sort.dragging === n.id && 'relative z-10 rounded-lg bg-indigo-50')}>
-            {open.length > 1 && !match && editing !== n.id && (
-              <button type="button" {...sort.handle(n.id)} title="Drag to reorder" aria-label="Reorder this note: drag, or use the up and down arrow keys"
+          <li key={n.id} {...sort.row(n.id)}
+            className={cx(row, !full && 'gap-1', sort.dragging === n.id && (full ? 'relative z-10 bg-bank-muted' : 'relative z-10 rounded-lg bg-indigo-50'))}>
+            {!full && canSort && editing !== n.id && (
+              <button type="button" {...sort.handle(n.id)} title="Drag to reorder" aria-label={REORDER}
                 className={cx('relative -ml-1.5 flex h-5 w-5 shrink-0 cursor-grab touch-none items-center justify-center rounded text-zinc-300 hover:text-zinc-500 active:cursor-grabbing',
                   focusRing, 'pointer-coarse:after:absolute pointer-coarse:after:-inset-y-2.5 pointer-coarse:after:-left-3 pointer-coarse:after:right-0')}>
                 <GripVertical className="size-4" />
@@ -232,8 +179,8 @@ function useCardNotes(
 
       {done.length > 0 && (
         <section aria-label="Done" className={cx(open.length > 0 && 'mt-4')}>
-          <h3 className={cx('text-xs font-medium tracking-wide text-zinc-500 uppercase', full ? 'mb-2' : 'mb-1')}>Done</h3>
-          <ul className={cx(full && 'space-y-2.5')}>
+          <h3 className={full ? 'mb-2 text-sm text-bank-faint' : 'mb-1 text-xs font-medium tracking-wide text-zinc-500 uppercase'}>Done</h3>
+          <ul className={cx(full && 'space-y-4')}>
             {done.map((n) => <li key={n.id} className={row}>{rowOf(n)}</li>)}
           </ul>
         </section>
@@ -279,104 +226,192 @@ export function IdeaCardModal({ menu, onClose, ...props }: CardProps & { onClose
   )
 }
 
-/** One card on the page with every note in full, like the old idea bank. */
+/** One card on the page with every note in full, as the old idea bank showed it. */
 export function IdeaCardFull({
-  menu,
   match,
-  onEdit,
+  sort,
+  onChange,
+  onDelete,
+  onQuote,
   focus,
   onFocused,
   ...props
-}: CardProps & { match?: (n: Note) => boolean; onEdit: () => void; focus?: boolean; onFocused?: () => void }) {
-  const { card, userId } = props
-  const { list, count, doneCount, leaveEditor, menuFor, add } = useCardNotes(props, { full: true, match })
+}: Omit<CardProps, 'menu'> & {
+  match?: (n: Note) => boolean
+  /** Puts the cards in order. Not in search results. */
+  sort?: DragSort
+  onChange: (patch: CardPatch) => void
+  onDelete: () => void
+  /** Not when there's nothing to quote. */
+  onQuote?: () => void
+  focus?: boolean
+  onFocused?: () => void
+}) {
+  const { card, bank, userId } = props
+  const { list, count, leaveEditor, add } = useCardNotes(props, { full: true, match })
+  const [naming, setNaming] = useState(false)
+  const [icon, setIcon] = useState<string | null>(null)
+  const row = sort?.row(card.id)
+  const menu: MenuItem[] = [
+    ...bank.tabs.filter((t) => t.type !== card.type).map((t) => ({ label: `Move to ${tabLabel(t.type)}`, onClick: () => onChange({ type: t.type }) })),
+    { label: 'Start a quote', onClick: () => onQuote?.(), hidden: !onQuote },
+  ]
+
   return (
-    <li id={cardAnchor(card.id)} className="scroll-mt-18 rounded-xl bg-surface p-4 shadow-sm ring-1 ring-zinc-300 sm:p-5 lg:scroll-mt-6 dark:ring-zinc-400">
-      <div className="flex items-center gap-3">
-        <IdeaIcon name={card.icon} className="size-5 shrink-0 text-zinc-700" />
-        <h2 className="min-w-0 flex-1 text-lg font-semibold break-words text-zinc-900">{card.title}</h2>
-        <button type="button" onClick={() => void leaveEditor(onEdit)} title="Edit card" aria-label={`Edit card: ${card.title}`} className={iconButton}>
-          <Pencil className="size-4" />
-        </button>
-        <Menu label={`Actions for ${card.title}`} items={menuFor(menu)} />
+    <li id={cardAnchor(card.id)} {...row} className={cx('relative scroll-mt-18 rounded-lg border-2 border-bank-strong lg:scroll-mt-6', sort?.dragging === card.id && 'z-10')}>
+      <div className="absolute inset-x-0 top-0 flex h-6 justify-center rounded-t-lg bg-bank-strong/10">
+        {sort ? (
+          <button type="button" {...sort.handle(card.id)} title="Drag to reorder" aria-label={`Reorder ${card.title}: drag, or use the up and down arrow keys`}
+            className={cx('flex w-full cursor-move touch-none items-center justify-center rounded-t-md text-bank-strong pointer-coarse:w-24', bankRing)}>
+            <GripVertical className="size-4" />
+          </button>
+        ) : (
+          match && <span className="self-center text-xs text-bank-faint">{tabLabel(card.type)}</span>
+        )}
       </div>
-      <div className="mt-2 flex items-center gap-3 text-xs text-zinc-500 tabular-nums">
-        {match && <span className="shrink-0">{tabLabel(card.type)}</span>}
-        <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-100" aria-hidden>
-          <span className="block h-full rounded-full bg-indigo-600 transition-[width]" style={{ width: `${count ? (doneCount / count) * 100 : 0}%` }} />
-        </span>
-        <span className="shrink-0">{count ? `${doneCount} of ${count} done` : 'No notes yet'}</span>
+      <div className="pt-6">
+        <div className="rounded-lg border border-bank-line bg-bank text-bank-ink shadow-xs">
+          <div className="flex items-center gap-4 p-4">
+            <button type="button" onClick={() => setIcon(card.icon)} title="Change icon" aria-label={`Change the icon of ${card.title}`} className={bankButton('ghost', 'icon')}>
+              <IdeaIcon name={card.icon} />
+            </button>
+            {naming ? (
+              <CardName title={card.title} onClose={() => setNaming(false)} onSave={(title) => onChange({ title })} />
+            ) : (
+              <div className="mt-1.5 flex min-w-0 flex-1 items-center">
+                <h3 className="min-w-0 flex-1 text-2xl leading-none font-semibold tracking-tight break-words">{card.title}</h3>
+                <div className="flex items-center gap-2">
+                  <button type="button" onClick={() => setNaming(true)} title="Rename" aria-label={`Rename ${card.title}`} className={bankButton('ghost', 'icon')}><Pencil /></button>
+                  <Menu label={`Move ${card.title}`} items={menu.map((m) => ({ ...m, onClick: () => void leaveEditor(m.onClick) }))} look={bankMenu}
+                    trigger={{ className: bankButton('ghost', 'icon'), children: <MoveVertical /> }} />
+                  <button type="button" onClick={() => void leaveEditor(onDelete)} title="Delete" aria-label={`Delete ${card.title}`} className={bankButton('ghost', 'icon')}><Trash2 /></button>
+                </div>
+              </div>
+            )}
+          </div>
+          <div className={cx('space-y-4 p-6 pt-0', sort?.dragging && 'hidden')}>
+            {!match && <AddNote bank card={card} userId={userId} onAdd={add} focus={focus} onFocused={onFocused} />}
+            {count > 0 && <div>{list}</div>}
+          </div>
+        </div>
       </div>
-      {!match && <div className="mt-4"><AddNote quiet card={card} userId={userId} onAdd={add} focus={focus} onFocused={onFocused} /></div>}
-      {count > 0 && <div className="mt-4">{list}</div>}
+      {icon !== null && (
+        <BankDialog
+          title="Change icon"
+          onClose={() => setIcon(null)}
+          footer={
+            <>
+              <button type="button" onClick={() => setIcon(null)} className={bankButton('outline')}>Cancel</button>
+              <button type="button" className={bankButton('solid')}
+                onClick={() => {
+                  if (icon !== card.icon) onChange({ icon })
+                  setIcon(null)
+                }}>
+                Save
+              </button>
+            </>
+          }
+        >
+          <IconGrid value={icon} onPick={setIcon} />
+        </BankDialog>
+      )}
     </li>
+  )
+}
+
+function CardName({ title, onClose, onSave }: { title: string; onClose: () => void; onSave: (title: string) => void }) {
+  const [name, setName] = useState(title)
+  return (
+    <form
+      className="mt-1.5 flex min-w-0 flex-1 items-center gap-2"
+      onSubmit={(e) => {
+        e.preventDefault()
+        const next = name.trim()
+        if (next && next !== title) onSave(next)
+        onClose()
+      }}
+    >
+      <input autoFocus maxLength={200} value={name} aria-label="Card name" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && onClose()}
+        className={cx(bankInput, 'min-w-0 flex-1')} />
+      <button type="submit" title="Save" aria-label="Save the name" className={bankButton('ghost', 'icon')}><Check /></button>
+      <button type="button" title="Cancel" aria-label="Cancel" onClick={onClose} className={bankButton('ghost', 'icon')}><X /></button>
+    </form>
   )
 }
 
 export const cardAnchor = (id: string) => `idea-card-${id}`
 
-const iconButton = cx('relative flex size-7 shrink-0 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700', focusRing, touchTarget)
-
-const PRIORITY_INK: Record<Priority, string> = { Important: 'text-red-700', Medium: 'text-amber-700', Maybe: 'text-emerald-700' }
-
-function PriorityOptions() {
-  return (
-    <>
-      <option className="text-zinc-900">Important</option>
-      <option className="text-zinc-900" value="Medium">Normal</option>
-      <option className="text-zinc-900">Maybe</option>
-    </>
-  )
-}
-
-function NoteRow({
-  note,
-  onTick,
-  onEdit,
-  full,
-}: {
+interface NoteActions {
   note: Note
   onTick: (done: boolean) => void
   onEdit: () => void
-  full?: { onPriority: (p: Priority) => void; onDelete: () => void }
-}) {
+}
+
+const labelOf = (text: string) => plainText(text).split('\n')[0].slice(0, 80) || 'Picture'
+
+function NoteRow({ note, onTick, onEdit }: NoteActions) {
   const text = noteText(note)
-  const label = plainText(text).split('\n')[0].slice(0, 80) || 'Picture'
+  const label = labelOf(text)
   const pictures = [...inlinePictures(note), ...(note.images ?? [])]
-  const urgency = note.urgency ?? 'Medium'
-  const editButton = (
-    <button type="button" onClick={onEdit} title="Edit" aria-label={`Edit: ${label}`} className={cx(iconButton, !full && '-mt-1')}>
-      <Pencil className="size-4" />
-    </button>
-  )
   return (
     <div className="flex min-w-0 flex-1 items-start gap-3">
       <Tick checked={!!note.completed} label={`Done: ${label}`} onChange={onTick} />
-      <div className="min-w-0 flex-1">
-        <div className={cx(note.completed && 'opacity-60')}>
-          {text && <NoteText text={text} className={cx(note.completed && 'line-through decoration-zinc-400')} />}
-          {pictures.length > 0 && (
-            <div className={cx('flex flex-wrap', full ? 'gap-3' : 'gap-2', text && 'mt-2')}>{pictures.map((p) => <NotePicture key={p} src={p} full={!!full} />)}</div>
-          )}
-          {!full && <NoteBadges note={note} className="mt-1.5" />}
-        </div>
-        {full && (
-          <div className="mt-3 flex items-center gap-1.5 border-t border-zinc-200 pt-2">
-            <select value={urgency} onChange={(e) => full.onPriority(e.target.value as Priority)} aria-label={`Priority: ${label}`}
-              className={cx('h-7 rounded-md bg-surface px-1.5 text-xs font-medium ring-1 ring-zinc-300 ring-inset pointer-coarse:min-h-11', focusRing, PRIORITY_INK[urgency])}>
-              <PriorityOptions />
-            </select>
-            <DueBadge note={note} />
-            <span className="ml-auto flex gap-1 pointer-coarse:gap-4">
-              {editButton}
-              <button type="button" onClick={full.onDelete} title="Delete" aria-label={`Delete: ${label}`} className={cx(iconButton, 'hover:text-red-600')}>
-                <Trash2 className="size-4" />
-              </button>
-            </span>
-          </div>
-        )}
+      <div className={cx('min-w-0 flex-1', note.completed && 'opacity-60')}>
+        {text && <NoteText text={text} className={cx(note.completed && 'line-through decoration-zinc-400')} />}
+        {pictures.length > 0 && <div className={cx('flex flex-wrap gap-2', text && 'mt-2')}>{pictures.map((p) => <NotePicture key={p} src={p} />)}</div>}
+        <NoteBadges note={note} className="mt-1.5" />
       </div>
-      {!full && editButton}
+      <button type="button" onClick={onEdit} title="Edit" aria-label={`Edit: ${label}`}
+        className={cx('relative -mt-1 flex size-7 shrink-0 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700', focusRing, touchTarget)}>
+        <Pencil className="size-4" />
+      </button>
+    </div>
+  )
+}
+
+/** With the card's progress, the priority and the buttons under it. */
+function NoteFull({
+  note,
+  percent,
+  handle,
+  onTick,
+  onEdit,
+  onPriority,
+  onDelete,
+}: NoteActions & { percent: number; handle?: ReturnType<DragSort['handle']>; onPriority: (p: Priority) => void; onDelete: () => void }) {
+  const text = noteText(note)
+  const label = labelOf(text)
+  const pictures = [...inlinePictures(note), ...(note.images ?? [])]
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center gap-2">
+        {handle ? (
+          <button type="button" {...handle} title="Drag to reorder" aria-label={REORDER} className={cx('relative cursor-grab touch-none rounded-sm text-bank-faint active:cursor-grabbing', bankRing, touchTarget)}>
+            <GripVertical className="size-4" />
+          </button>
+        ) : (
+          <GripVertical className="size-4 shrink-0 text-bank-faint" aria-hidden />
+        )}
+        <div className={cx('min-w-0 flex-1', note.completed && 'opacity-60')}>
+          {text && <NoteLines text={text} gaps={note.format === 'text'} className={cx(note.completed && 'line-through')} />}
+          {pictures.map((p) => <NotePicture key={p} src={p} full />)}
+          {note.due && <p className="mt-2"><DueBadge note={note} /></p>}
+        </div>
+      </div>
+      <div className="flex items-center justify-end gap-2 border-t border-bank-line pt-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2" title={`${percent}% of this card is done`}>
+          <div className="h-2 flex-1 overflow-hidden rounded-full bg-bank-muted"><div className="h-full bg-bank-strong transition-all duration-300 ease-in-out" style={{ width: `${percent}%` }} /></div>
+          <span className="text-xs text-bank-faint">{percent}%</span>
+        </div>
+        <PrioritySelect value={note.urgency ?? 'Medium'} onChange={(e) => onPriority(e.target.value as Priority)} aria-label={`Priority: ${label}`} className="w-26 sm:w-30" />
+        <div className="flex sm:gap-2">
+          <button type="button" aria-pressed={!!note.completed} title={note.completed ? 'Not done' : 'Done'} aria-label={`Done: ${label}`} onClick={() => onTick(!note.completed)} className={bankButton('ghost', 'small')}>
+            {note.completed ? <SquareCheckBig /> : <Square />}
+          </button>
+          <button type="button" onClick={onEdit} title="Edit" aria-label={`Edit: ${label}`} className={bankButton('ghost', 'small')}><Pencil /></button>
+          <button type="button" onClick={onDelete} title="Delete" aria-label={`Delete: ${label}`} className={bankButton('ghost', 'small')}><Trash2 /></button>
+        </div>
+      </div>
     </div>
   )
 }
@@ -388,6 +423,7 @@ function NoteEditor({
   card,
   bank,
   flush,
+  priority,
   onSave,
   onDone,
   onDelete,
@@ -396,6 +432,8 @@ function NoteEditor({
   card: IdeaCard
   bank: IdeaBank
   flush: { current: (() => Promise<boolean>) | null }
+  /** Has no priority of its own next to it. */
+  priority: boolean
   onSave: (edit: NoteEdit) => Promise<void>
   onDone: () => void
   onDelete: () => void
@@ -417,8 +455,8 @@ function NoteEditor({
   const previews = useMemo(() => form.added.map((f) => URL.createObjectURL(f)), [form.added])
   useEffect(() => () => previews.forEach((u) => URL.revokeObjectURL(u)), [previews])
 
-  const edit = { ...form, text: form.text.trim() }
-  const empty = !edit.text && !kept.length && !edit.added.length
+  const edit = form
+  const empty = !edit.text.trim() && !kept.length && !edit.added.length
   const changed = JSON.stringify({ ...edit, added: edit.added.length }) !== JSON.stringify({ ...start, added: 0 })
 
   async function save(): Promise<boolean> {
@@ -444,12 +482,7 @@ function NoteEditor({
     }
   }
 
-  const box = useRef<HTMLFormElement>(null)
-  useEffect(() => {
-    const el = box.current?.querySelector('textarea')
-    el?.setSelectionRange(el.value.length, el.value.length)
-  }, [])
-
+  const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     flush.current = save
     return () => {
@@ -469,71 +502,50 @@ function NoteEditor({
   }
 
   const pick = (files: File[]) => files.length && setForm((f) => ({ ...f, added: [...f.added, ...files] }))
-  const removeButton = cx('absolute -top-2 -right-2 flex size-6 items-center justify-center rounded-full bg-surface text-zinc-600 shadow ring-1 ring-zinc-200 hover:text-red-600', focusRing, touchTarget)
+  const picture = (src: string, onRemove: () => void) => (
+    <span key={src} className="relative mt-1 block w-fit max-w-full">
+      <NotePicture src={src} full />
+      <button type="button" onClick={onRemove} title="Remove picture" aria-label="Remove picture"
+        className={bankButton('solid', 'small', 'absolute! top-2 right-2 shadow')}>
+        <X />
+      </button>
+    </span>
+  )
 
   return (
     <form
-      ref={box}
-      className="min-w-0 flex-1 space-y-3"
+      className="min-w-0 flex-1 space-y-2"
       onSubmit={(e) => {
         e.preventDefault()
         void save()
       }}
     >
-      <RichTextarea
-        value={form.text}
-        onValueChange={(text) => set({ text })}
-        autoFocus
-        aria-label="Note"
-        rows={Math.min(14, Math.max(3, form.text.split('\n').length + 1))}
+      <NoteTools boxRef={box} onPicture={() => file.current?.click()} />
+      <NoteBox
+        boxRef={box}
+        start={start.text}
+        onText={(text) => set({ text })}
+        onPictures={pick}
         onKeyDown={(e) => {
-          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') void save()
+          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+            e.preventDefault()
+            void save()
+          }
         }}
-        onPaste={(e) => {
-          const files = pastedPictures(e)
-          if (!files.length) return
-          e.preventDefault()
-          pick(files)
-        }}
-        className={cx(inputClass, 'field-sizing-content max-h-96 min-h-20')}
-      />
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <Field label="Priority">
-          {(id) => (
-            <select id={id} value={form.urgency} onChange={(e) => set({ urgency: e.target.value as Priority })} className={inputClass}>
-              <PriorityOptions />
-            </select>
-          )}
-        </Field>
-        <Field label="Due date">
-          {(id) => <input id={id} type="date" value={form.due} onChange={(e) => set({ due: e.target.value })} className={inputClass} />}
-        </Field>
-        <Field label="Card" className="col-span-2 sm:col-span-1">
-          {(id) => <CardSelect id={id} bank={bank} value={form.cardId} onChange={(cardId) => set({ cardId })} />}
-        </Field>
-      </div>
-      {(kept.length > 0 || form.added.length > 0) && (
-        <div className="flex flex-wrap gap-3 pt-1">
-          {kept.map((p) => (
-            <span key={p} className="relative">
-              <NotePicture src={p} className="size-20" />
-              <button type="button" className={removeButton} aria-label="Remove picture" onClick={() => set({ removed: [...form.removed, p] })}><X className="size-3.5" /></button>
-            </span>
-          ))}
-          {previews.map((u, i) => (
-            <span key={u} className="relative">
-              <NotePicture src={u} className="size-20" />
-              <button type="button" className={removeButton} aria-label="Remove picture" onClick={() => set({ added: form.added.filter((_, x) => x !== i) })}><X className="size-3.5" /></button>
-            </span>
-          ))}
-        </div>
-      )}
+      >
+        {kept.map((p) => picture(p, () => set({ removed: [...form.removed, p] })))}
+        {previews.map((u, i) => picture(u, () => set({ added: form.added.filter((_, x) => x !== i) })))}
+      </NoteBox>
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="ghost" size="sm" className="-ml-2.5" onClick={() => file.current?.click()}><ImagePlus className="size-4" /> Add picture</Button>
-        <Button variant="ghost" size="sm" className="mr-auto text-red-600" disabled={busy} onClick={() => leave(onDelete)}><Trash2 className="size-4" /> Delete</Button>
-        <Button variant="secondary" size="sm" disabled={busy} onClick={() => leave(onDone)}>Cancel</Button>
-        <Button type="submit" size="sm" loading={busy}>Save</Button>
+        <button type="submit" disabled={busy} className={bankButton('solid', 'sm')}>Save</button>
+        <button type="button" disabled={busy} onClick={() => leave(onDone)} className={bankButton('ghost', 'sm')}>Cancel</button>
+        <span className="flex flex-wrap items-center gap-2 sm:ml-auto">
+          {priority && <PrioritySelect value={form.urgency} onChange={(e) => set({ urgency: e.target.value as Priority })} aria-label="Priority" className="w-30" />}
+          <input type="date" value={form.due} onChange={(e) => set({ due: e.target.value })} title="Due date" aria-label="Due date" className={cx(bankInput, 'min-h-9! w-auto!')} />
+          <CardSelect bank={bank} value={form.cardId} onChange={(cardId) => set({ cardId })} className={cx(bankInput, 'min-h-9! w-44!')} />
+          {priority && <button type="button" disabled={busy} onClick={() => leave(onDelete)} title="Delete" aria-label="Delete this note" className={bankButton('ghost', 'small')}><Trash2 /></button>}
+        </span>
         <input ref={file} type="file" accept="image/*" multiple hidden
           onChange={(e) => {
             pick([...(e.target.files ?? [])])
@@ -545,10 +557,10 @@ function NoteEditor({
 }
 
 /** Every card, grouped by tab. */
-export function CardSelect({ id, bank, value, onChange, className }: { id?: string; bank: IdeaBank; value: string; onChange: (cardId: string) => void; className?: string }) {
+export function CardSelect({ bank, value, onChange, className }: { bank: IdeaBank; value: string; onChange: (cardId: string) => void; className?: string }) {
   const hidden = useHiddenIds()
   return (
-    <select id={id} aria-label={id ? undefined : 'Card'} value={value} onChange={(e) => onChange(e.target.value)} className={cx(inputClass, className)}>
+    <select aria-label="Card" title="Card" value={value} onChange={(e) => onChange(e.target.value)} className={className}>
       {bank.tabs.map((t) => {
         const cards = cardsOn(bank.cards, t.type).filter((c) => !hidden.has(c.id))
         return cards.length > 0 && (
@@ -566,15 +578,15 @@ function AddNote({
   card,
   userId,
   onAdd,
-  quiet,
+  bank,
   focus,
   onFocused,
 }: {
   card: IdeaCard
   userId: string
   onAdd: (note: Note) => Promise<void>
-  /** With one on every card, a plain button. */
-  quiet?: boolean
+  /** On a card in the old idea bank's look. */
+  bank?: boolean
   focus?: boolean
   onFocused?: () => void
 }) {
@@ -628,9 +640,9 @@ function AddNote({
         value={text}
         onValueChange={type}
         rows={Math.min(5, text.split('\n').length)}
-        placeholder="Add a note…"
+        placeholder={bank ? 'Add a new idea...' : 'Add a note…'}
         aria-label={`Add a note to ${card.title}`}
-        onKeyDown={(e) => {
+        onKeyDown={(e: KeyboardEvent) => {
           if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
           e.preventDefault()
           void add()
@@ -641,12 +653,21 @@ function AddNote({
           e.preventDefault()
           void add(files)
         }}
-        className={cx(inputClass, 'field-sizing-content max-h-40 min-h-10 flex-1 resize-none')}
+        className={cx(bank ? cx(bankInput, 'py-[7px] md:py-[9px]') : inputClass, 'field-sizing-content max-h-40 min-h-10 flex-1 resize-none')}
       />
-      <Button variant="secondary" className="px-2.5" loading={busy} title="Add a picture" aria-label="Add a picture" onClick={() => file.current?.click()}>
-        {!busy && <ImagePlus className="size-4" />}
-      </Button>
-      <Button type="submit" variant={quiet ? 'secondary' : 'primary'} disabled={busy || !text.trim()}><Plus className="size-4" /> Add</Button>
+      {bank ? (
+        <button type="submit" disabled={busy} title="Add" aria-label={`Add to ${card.title}`} className={bankButton('solid', 'icon')}
+          onClick={() => !text.trim() && box.current?.querySelector('textarea')?.focus()}>
+          <Plus />
+        </button>
+      ) : (
+        <>
+          <Button variant="secondary" className="px-2.5" loading={busy} title="Add a picture" aria-label="Add a picture" onClick={() => file.current?.click()}>
+            {!busy && <ImagePlus className="size-4" />}
+          </Button>
+          <Button type="submit" disabled={busy || !text.trim()}><Plus className="size-4" /> Add</Button>
+        </>
+      )}
       <input ref={file} type="file" accept="image/*" multiple hidden
         onChange={(e) => {
           void add([...(e.target.files ?? [])])

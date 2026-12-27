@@ -1,27 +1,27 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router'
 import {
-  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Download, FileSpreadsheet, FolderPlus, Image, LayoutGrid, Lightbulb, Pencil, Plus, Rows3, ScrollText,
-  Search, Trash2,
+  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Braces, Check, Download, FileSpreadsheet, FileText, FolderPlus, Image, LayoutGrid, Monitor, Moon,
+  MoreHorizontal, Pencil, Plus, Rows3, ScrollText, Search, Sun, Trash2,
 } from 'lucide-react'
 import { downloadCsv, downloadFile } from '../lib/csv'
 import { todayISO } from '../lib/format'
 import {
   addNote, addTab, cardsOn, deleteTab, newNote, nextOrder, notePreview, noteText, patchNote, quoteLines, renameTab, sortTabs, tabAsRows, tabAsText, tabLabel,
-  tabNameProblem, type IdeaBank, type IdeaCard, type Note,
+  tabNameProblem, type CardPatch, type IdeaBank, type IdeaCard, type Note,
 } from '../lib/ideas'
 import { errorMessage } from '../lib/supabase'
+import { useDragSort } from '../lib/useDragSort'
 import { useIdeaBank } from '../lib/useIdeaBank'
 import { useIdeas } from '../lib/useIdeas'
 import { useHiddenIds, useUndoableDelete } from '../lib/useUndoableDelete'
 import { useLoadedProfile } from '../context/ProfileProvider'
+import { useTheme } from '../context/ThemeProvider'
 import { useToast } from '../context/ToastProvider'
+import { BankDialog, bankButton, bankInput, bankMenu, bankRing, IconGrid } from '../components/bank'
 import { cardAnchor, CardSelect, IdeaCardFull, IdeaCardModal, NoteBadges, noteKey } from '../components/IdeaCardModal'
-import { IDEA_ICONS, IdeaIcon, iconName } from '../components/ideaIcons'
-import {
-  Button, Card, cx, EmptyState, ErrorBox, Field, focusRing, focusRingInset, inputClass, ListSkeleton, Menu, Modal, PageHeader, RichTextarea, Tick,
-  type MenuItem,
-} from '../components/ui'
+import { IdeaIcon } from '../components/ideaIcons'
+import { Button, Card, cx, ErrorBox, focusRing, inputClass, ListSkeleton, Menu, RichTextarea, Tick, type MenuItem } from '../components/ui'
 
 const PREVIEW = 4
 
@@ -32,20 +32,17 @@ export default function Ideas() {
   return has ? <IdeaBankPage /> : <ListSkeleton />
 }
 
-type View = 'grid' | 'full'
-const VIEWS = [
-  { view: 'grid', label: 'Grid', icon: LayoutGrid },
-  { view: 'full', label: 'Full notes', icon: Rows3 },
-] as const
+/** `full` is the old idea bank's look; `grid` shows only the start of each card's text. */
+type View = 'full' | 'grid'
 const VIEW_KEY = 'idea-bank-view'
 
 /** Remembered on this device. */
 function useView() {
   const [view, setView] = useState<View>(() => {
     try {
-      return localStorage.getItem(VIEW_KEY) === 'full' ? 'full' : 'grid'
+      return localStorage.getItem(VIEW_KEY) === 'grid' ? 'grid' : 'full'
     } catch {
-      return 'grid'
+      return 'full'
     }
   })
   const change = (next: View) => {
@@ -77,10 +74,10 @@ function IdeaBankPage() {
   const [view, setView] = useView()
   const full = view === 'full'
 
-  // The old idea bank's navy, in dark mode (index.css). On <html>, so the frame and the dialogs match.
+  // The old idea bank's colours (index.css). On <html>, so the frame and the dialogs match.
   useLayoutEffect(() => {
-    document.documentElement.classList.add('navy')
-    return () => document.documentElement.classList.remove('navy')
+    document.documentElement.classList.add('idea-bank')
+    return () => document.documentElement.classList.remove('idea-bank')
   }, [])
 
   // Going back takes a moment: a double tap on Close must not go back twice.
@@ -106,12 +103,26 @@ function IdeaBankPage() {
     setParams((p) => { p.delete('card'); return p }, { replace: true })
   }, [goTo, setParams])
 
+  const tabs = bank?.tabs ?? []
+  const tab = tabs.find((t) => t.type === params.get('tab'))?.type ?? tabs[0]?.type
+  const onTab = cardsOn(cards, tab)
+  const attempt = (p: Promise<unknown>) => void p.catch((err) => toast.error(`Couldn’t save: ${errorMessage(err)}`))
+  const sortCards = (ids: string[]) =>
+    attempt(Promise.all(ids.map((id, order) => (cards.find((c) => c.id === id)?.order === order ? null : updateCard(id, { order })))))
+  const cardSort = useDragSort(onTab.map((c) => c.id), sortCards, { fold: true })
+
+  // On a phone the tabs don't all fit.
+  const tabBar = useRef<HTMLDivElement>(null)
+  const ready = !!bank
+  useEffect(() => {
+    const bar = tabBar.current
+    const on = bar?.querySelector<HTMLElement>('[aria-pressed=true]')
+    if (bar && on) bar.scrollLeft = on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2
+  }, [tab, ready])
+
   if (error) return <ErrorBox message={error} onRetry={reload} />
   if (!bank) return <ListSkeleton />
 
-  const tabs = bank.tabs
-  const tab = tabs.find((t) => t.type === params.get('tab'))?.type ?? tabs[0]?.type
-  const onTab = cardsOn(cards, tab)
   const opened = cards.find((c) => c.id === params.get('card'))
 
   const showTab = (type: string) => setParams({ tab: type }, { replace: true })
@@ -130,15 +141,17 @@ function IdeaBankPage() {
     ? cards.filter((c) => matches([c.title, tabLabel(c.type), ...c.ideas.filter((n) => !hidden.has(noteKey(c.id, n.id))).map(noteText)].join('\n')))
     : null
 
-  const attempt = (p: Promise<unknown>) => void p.catch((err) => toast.error(`Couldn’t save: ${errorMessage(err)}`))
-
   function moveCard(card: IdeaCard, by: -1 | 1) {
-    const list = cardsOn(cards, card.type)
-    const i = list.indexOf(card)
-    if (!list[i + by]) return
-    ;[list[i], list[i + by]] = [list[i + by], list[i]]
-    attempt(Promise.all(list.map((c, order) => (c.order === order ? null : updateCard(c.id, { order })))))
+    const ids = onTab.map((c) => c.id)
+    const i = ids.indexOf(card.id)
+    if (!ids[i + by]) return
+    ;[ids[i], ids[i + by]] = [ids[i + by], ids[i]]
+    sortCards(ids)
   }
+
+  /** On another tab it goes last. */
+  const change = (card: IdeaCard, patch: CardPatch) =>
+    updateCard(card.id, { ...patch, ...(patch.type && patch.type !== card.type ? { order: nextOrder(bank.cards, patch.type) } : {}) })
 
   const remove = (card: IdeaCard) => {
     if (opened?.id === card.id) closeCard()
@@ -174,13 +187,19 @@ function IdeaBankPage() {
   }
   const place = tabs.findIndex((t) => t.type === tab)
   const file = `${tabLabel(tab).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-')}-${todayISO()}`
+  const exportMenu: MenuItem[] = [
+    { label: 'Export as JSON', icon: <Braces />, onClick: () => downloadFile(`${file}.json`, JSON.stringify({ tab: tabLabel(tab), cards: onTab }, null, 2), 'application/json') },
+    { label: 'Export as CSV', icon: <FileSpreadsheet />, onClick: () => downloadCsv(`${file}.csv`, tabAsRows(tab, onTab)) },
+    { label: 'Export as Text', icon: <FileText />, onClick: () => downloadFile(`${file}.txt`, tabAsText(tab, onTab), 'text/plain;charset=utf-8') },
+  ]
   const tabMenu: MenuItem[] = [
     { label: 'New tab', icon: <FolderPlus className="size-4" />, onClick: () => setDialog({ kind: 'tab', tab: null }) },
     { label: 'Rename tab', icon: <Pencil className="size-4" />, onClick: () => setDialog({ kind: 'tab', tab }) },
     { label: 'Move tab left', icon: <ArrowLeft className="size-4" />, onClick: () => moveTab(-1), hidden: place === 0 },
     { label: 'Move tab right', icon: <ArrowRight className="size-4" />, onClick: () => moveTab(1), hidden: place === tabs.length - 1 },
-    { label: 'Download as text', icon: <Download className="size-4" />, onClick: () => downloadFile(`${file}.txt`, tabAsText(tab, onTab), 'text/plain;charset=utf-8'), hidden: !onTab.length },
-    { label: 'Download as CSV', icon: <FileSpreadsheet className="size-4" />, onClick: () => downloadCsv(`${file}.csv`, tabAsRows(tab, onTab)), hidden: !onTab.length },
+    full
+      ? { label: 'Compact view', icon: <LayoutGrid className="size-4" />, onClick: () => setView('grid') }
+      : { label: 'Full notes', icon: <Rows3 className="size-4" />, onClick: () => setView('full') },
     {
       label: 'Delete tab', icon: <Trash2 className="size-4" />, danger: true,
       // The page is for whoever has tabs, so the last one stays.
@@ -192,11 +211,13 @@ function IdeaBankPage() {
     },
   ]
 
-  const newCard = <Button onClick={() => setDialog({ kind: 'card', card: null })}><Plus className="size-4" /> New card</Button>
   const tile = (c: IdeaCard, inSearch = false) => full ? (
-    <IdeaCardFull key={c.id} card={c} bank={{ ...bank, cards }} userId={userId} menu={cardMenu(c)} changeNotes={changeNotes}
+    <IdeaCardFull key={c.id} card={c} bank={{ ...bank, cards }} userId={userId} changeNotes={changeNotes}
       match={inSearch ? (n) => matches(noteText(n)) : undefined}
-      onEdit={() => setDialog({ kind: 'card', card: c })}
+      sort={inSearch ? undefined : cardSort}
+      onChange={(patch) => attempt(change(c, patch))}
+      onDelete={() => remove(c)}
+      onQuote={quoteLines(c).length ? () => navigate('/quotes/new', { state: { lines: quoteLines(c) } }) : undefined}
       focus={focusAdd && c === onTab[0]} onFocused={focused} />
   ) : (
     <CardTile key={c.id} card={c} hidden={hidden} menu={cardMenu(c)} tabName={inSearch ? tabLabel(c.type) : undefined}
@@ -206,49 +227,45 @@ function IdeaBankPage() {
   )
 
   const list = (shown: IdeaCard[], inSearch = false) => (
-    <ul className={full ? 'space-y-5' : 'grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-3'}>{shown.map((c) => tile(c, inSearch))}</ul>
+    <ul className={full ? 'flex flex-col gap-4' : 'grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-3'}>{shown.map((c) => tile(c, inSearch))}</ul>
   )
 
   return (
-    <>
-      <PageHeader
-        title="Ideas"
-        description="Notes, links and things to do. Only you can see this page."
-        actions={<>{newCard}<Menu asButton label="Tab actions" className="max-sm:ml-auto" items={tabMenu} /></>}
-      />
+    <div className="text-bank-ink">
+      <header className="mb-8 flex items-center justify-between">
+        <h1 className="text-4xl font-bold">Idea Bank</h1>
+        <div className="flex items-center gap-2">
+          {!found && <Menu label="Tabs and view" items={tabMenu} look={bankMenu} trigger={{ className: bankButton('ghost', 'icon'), children: <MoreHorizontal /> }} />}
+          <ThemeMenu />
+        </div>
+      </header>
 
-      <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="-mx-4 min-w-0 overflow-x-auto px-4 sm:mx-0 sm:px-0">
-          <div className="inline-flex gap-1 rounded-lg bg-zinc-100 p-1">
-            {tabs.map((t) => (
-              <button
-                key={t.type}
-                type="button"
-                onClick={() => { setQuery(''); showTab(t.type) }}
-                aria-pressed={!found && t.type === tab}
-                className={cx(segment, !found && t.type === tab ? segmentOn : segmentOff)}
-              >
+      <div ref={tabBar} className="relative mb-4 overflow-x-auto rounded-md bg-bank-muted p-1 [scrollbar-width:none]">
+        <div className="grid w-max min-w-full" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(max-content, 1fr))` }}>
+          {tabs.map((t) => {
+            const on = !found && t.type === tab
+            return (
+              <button key={t.type} type="button" aria-pressed={on} onClick={() => { setQuery(''); showTab(t.type) }}
+                className={cx('rounded-sm px-3 py-1.5 text-sm font-medium whitespace-nowrap transition-colors', bankRing, '-outline-offset-2!',
+                  on ? 'bg-bank text-bank-ink shadow-xs' : 'text-bank-faint')}>
                 {tabLabel(t.type)}
-                <span className="text-xs text-zinc-400 tabular-nums">{cardsOn(cards, t.type).length}</span>
               </button>
-            ))}
-          </div>
+            )
+          })}
         </div>
-        <div className="flex items-center gap-2 lg:shrink-0">
-          <div className="relative flex-1 lg:w-60 lg:flex-none">
-            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-zinc-400" />
-            <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search all ideas…"
-              className={cx(inputClass, 'pl-9')} aria-label="Search all ideas" data-search />
-          </div>
-          <div role="group" aria-label="View" className="flex shrink-0 gap-1 rounded-lg bg-zinc-100 p-1">
-            {VIEWS.map(({ view: v, label, icon: Icon }) => (
-              <button key={v} type="button" onClick={() => setView(v)} aria-pressed={view === v} aria-label={label} title={label}
-                className={cx(segment, view === v ? segmentOn : segmentOff)}>
-                <Icon className="size-4" /> <span className="hidden sm:inline lg:hidden xl:inline">{label}</span>
-              </button>
-            ))}
-          </div>
-        </div>
+      </div>
+
+      <div className="mb-4 flex min-h-9 items-center justify-between gap-2">
+        <h2 className="min-w-0 text-2xl font-semibold break-words">{found ? 'All tabs' : tabLabel(tab)}</h2>
+        {!found && onTab.length > 0 && (
+          <Menu label={`Export ${tabLabel(tab)}`} items={exportMenu} look={bankMenu}
+            trigger={{ className: bankButton('outline', 'sm', 'gap-4'), children: <><Download /> Export ({onTab.length} card{onTab.length === 1 ? '' : 's'})</> }} />
+        )}
+      </div>
+
+      <div className="mb-4 flex items-center gap-2">
+        <Search className="size-5 shrink-0 text-[#9ca3af]" />
+        <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search ideas..." className={bankInput} aria-label="Search all ideas" data-search />
       </div>
 
       {moving && (
@@ -258,22 +275,11 @@ function IdeaBankPage() {
       )}
 
       {found ? (
-        found.length === 0 ? (
-          <Card>
-            <EmptyState icon={<Search className="size-5" />} title={`Nothing matches “${query.trim()}”`} description="Search looks in every tab, at card names and notes."
-              action={<Button variant="secondary" onClick={() => setQuery('')}>Clear search</Button>} />
-          </Card>
-        ) : (
-          list(found, true)
-        )
-      ) : onTab.length === 0 ? (
-        <Card>
-          <EmptyState icon={<Lightbulb className="size-5" />} title={`Nothing in ${tabLabel(tab)} yet`} description="A card holds the notes, links and pictures for one idea." action={newCard} />
-        </Card>
+        found.length ? list(found, true) : <p className="py-10 text-center text-bank-faint">Nothing matches “{query.trim()}”.</p>
       ) : (
         <>
           {/* In full, every card has its own box. */}
-          {!full && (
+          {!full && onTab.length > 0 && (
             <QuickAdd key={tab} bank={{ ...bank, cards }} first={onTab[0].id} focus={focusAdd} onFocused={focused}
               onAdd={async (cardId, text) => {
                 await changeNotes(cardId, addNote(newNote(text)))
@@ -281,7 +287,8 @@ function IdeaBankPage() {
                 toast.success(`Added to “${c.title}”.`, { action: { label: 'Open', onClick: () => openCard(c) } })
               }} />
           )}
-          {list(onTab)}
+          {onTab.length ? list(onTab) : <p className="py-10 text-center text-bank-faint">No cards here yet.</p>}
+          <button type="button" onClick={() => setDialog({ kind: 'card', card: null })} className={bankButton('solid', 'md', 'mt-4 w-full')}>Add New Card</button>
         </>
       )}
 
@@ -297,7 +304,7 @@ function IdeaBankPage() {
           onSave={async (values) => {
             const { card } = dialog
             if (card) {
-              await updateCard(card.id, { ...values, ...(values.type === card.type ? {} : { order: nextOrder(bank.cards, values.type) }) })
+              await change(card, values)
               setDialog(null)
               if (!opened) showTab(values.type)
             } else {
@@ -322,13 +329,23 @@ function IdeaBankPage() {
         />
       )}
       {loading && <span className="sr-only" role="status">Loading…</span>}
-    </>
+    </div>
   )
 }
 
-const segment = cx('flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap transition-colors pointer-coarse:min-h-9', focusRingInset)
-const segmentOn = 'bg-surface text-zinc-900 shadow-sm dark:bg-zinc-300'
-const segmentOff = 'text-zinc-600 hover:text-zinc-900'
+/** Light, dark, or as the device is set. For the whole app, like the switch in the sidebar. */
+function ThemeMenu() {
+  const { appearance, resolved, setAppearance } = useTheme()
+  const choices = [
+    { theme: 'light', label: 'Light', icon: <Sun /> },
+    { theme: 'dark', label: 'Dark', icon: <Moon /> },
+    { theme: 'system', label: 'System', icon: <Monitor /> },
+  ] as const
+  return (
+    <Menu label="Theme" look={bankMenu} trigger={{ className: bankButton('outline', 'icon'), children: resolved === 'dark' ? <Moon /> : <Sun /> }}
+      items={choices.map(({ theme, label, icon }) => ({ label, icon: appearance.theme === theme ? <Check /> : icon, onClick: () => setAppearance({ theme }) }))} />
+  )
+}
 
 function CardTile({
   card,
@@ -451,7 +468,7 @@ function QuickAdd({
           className={cx(inputClass, 'field-sizing-content max-h-40 min-h-10 flex-1 resize-none')}
         />
         <div className="flex gap-2">
-          <CardSelect bank={bank} value={target} onChange={setPicked} className="min-w-0 flex-1 sm:w-52 sm:flex-none" />
+          <CardSelect bank={bank} value={target} onChange={setPicked} className={cx(inputClass, 'min-w-0 flex-1 sm:w-52 sm:flex-none')} />
           <Button type="submit" disabled={!text.trim()}><Plus className="size-4" /> Add</Button>
         </div>
       </form>
@@ -491,55 +508,33 @@ function CardForm({
   }
 
   return (
-    <Modal
-      open
-      onClose={() => !busy && onClose()}
-      title={card ? 'Edit card' : 'New card'}
-      footer={
-        <>
-          <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
-          <Button type="submit" form="idea-card-form" loading={busy}>{card ? 'Save' : 'Add card'}</Button>
-        </>
-      }
-    >
+    <BankDialog title={card ? 'Edit Card' : 'Add New Card'} onClose={() => !busy && onClose()}>
       <form
-        id="idea-card-form"
-        className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault()
           void save()
         }}
       >
-        <Field label="Name">
-          {(id) => <input id={id} autoFocus maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} />}
-        </Field>
-        <Field label="Tab">
-          {(id) => (
-            <select id={id} value={type} onChange={(e) => setType(e.target.value)} className={inputClass}>
-              {bank.tabs.map((t) => <option key={t.type} value={t.type}>{tabLabel(t.type)}</option>)}
-            </select>
-          )}
-        </Field>
-        <fieldset>
-          <legend className="mb-1.5 text-sm font-medium text-zinc-700">Icon</legend>
-          <div className="grid grid-cols-7 gap-1.5 sm:grid-cols-8">
-            {Object.entries(IDEA_ICONS).map(([name, Icon]) => {
-              const on = iconName(icon) === name
-              return (
-                <button key={name} type="button" onClick={() => setIcon(name)} aria-pressed={on} title={name} aria-label={name}
-                  className={cx('flex aspect-square items-center justify-center rounded-lg ring-1', focusRing,
-                    on ? 'bg-indigo-600 text-white ring-indigo-600' : 'text-zinc-600 ring-zinc-200 hover:bg-zinc-50')}>
-                  <Icon className="size-4.5" />
-                </button>
-              )
-            })}
-          </div>
-        </fieldset>
-        {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+        <input autoFocus maxLength={200} value={title} placeholder="Card Title" aria-label="Card title" onChange={(e) => setTitle(e.target.value)} className={cx(bankInput, 'mb-4')} />
+        {card && (
+          <select value={type} aria-label="Tab" onChange={(e) => setType(e.target.value)} className={cx(bankInput, 'mb-4')}>
+            {bank.tabs.map((t) => <option key={t.type} value={t.type}>{tabLabel(t.type)}</option>)}
+          </select>
+        )}
+        <IconGrid value={icon} onPick={setIcon} />
+        {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
+        <DialogButtons busy={busy} save={card ? 'Save' : 'Add Card'} onCancel={onClose} />
       </form>
-    </Modal>
+    </BankDialog>
   )
 }
+
+const DialogButtons = ({ busy, save, onCancel }: { busy: boolean; save: string; onCancel: () => void }) => (
+  <div className="flex justify-end gap-2">
+    <button type="button" disabled={busy} onClick={onCancel} className={bankButton('outline')}>Cancel</button>
+    <button type="submit" disabled={busy} className={bankButton('solid')}>{save}</button>
+  </div>
+)
 
 function TabForm({ tab, bank, onClose, onSave }: { tab: string | null; bank: IdeaBank; onClose: () => void; onSave: (name: string) => Promise<void> }) {
   const [name, setName] = useState(tab ? tabLabel(tab) : '')
@@ -561,29 +556,17 @@ function TabForm({ tab, bank, onClose, onSave }: { tab: string | null; bank: Ide
   }
 
   return (
-    <Modal
-      open
-      onClose={() => !busy && onClose()}
-      title={tab ? 'Rename tab' : 'New tab'}
-      footer={
-        <>
-          <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
-          <Button type="submit" form="idea-tab-form" loading={busy}>{tab ? 'Rename' : 'Add tab'}</Button>
-        </>
-      }
-    >
+    <BankDialog title={tab ? 'Rename Tab' : 'New Tab'} onClose={() => !busy && onClose()}>
       <form
-        id="idea-tab-form"
         onSubmit={(e) => {
           e.preventDefault()
           void save()
         }}
       >
-        <Field label="Name" hint={tab ? 'Its cards stay on it.' : undefined}>
-          {(id) => <input id={id} autoFocus maxLength={40} value={name} onChange={(e) => setName(e.target.value)} className={inputClass} />}
-        </Field>
-        {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
+        <input autoFocus maxLength={40} value={name} placeholder="Tab Name" aria-label="Tab name" onChange={(e) => setName(e.target.value)} className={cx(bankInput, 'mb-4')} />
+        {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
+        <DialogButtons busy={busy} save={tab ? 'Rename' : 'Add Tab'} onCancel={onClose} />
       </form>
-    </Modal>
+    </BankDialog>
   )
 }
